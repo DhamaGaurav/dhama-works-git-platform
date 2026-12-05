@@ -68,9 +68,9 @@ export type RepoSummary = {
 
 export async function fetchRepoSummary(owner: string, repo: string, token: string | null): Promise<RepoSummary> {
   const base = `/repos/${owner}/${repo}`;
-  const [info, branches, openPrs, pulls] = await Promise.all([
+  const [info, branchCount, openPrs, pulls] = await Promise.all([
     gh<GhRepo>(base, token),
-    gh<GhBranch[]>(`${base}/branches?per_page=100`, token),
+    ghCount(`${base}/branches`, token),
     ghCount(`${base}/pulls?state=open`, token),
     gh<GhPull[]>(`${base}/pulls?state=open&per_page=100`, token),
   ]);
@@ -79,7 +79,7 @@ export async function fetchRepoSummary(owner: string, repo: string, token: strin
     pushed: info.pushed_at ? `${agoPhrase(info.pushed_at)}` : 'never',
     defaultBranch: info.default_branch,
     openPrs,
-    branches: branches.length,
+    branches: branchCount,
     // Counted from the first 100 open PRs; a repo with more than 100 may undercount here.
     needsReview: pulls.filter((p) => p.requested_reviewers.length > 0).length,
   };
