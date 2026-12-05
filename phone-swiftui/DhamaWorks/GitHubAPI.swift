@@ -1,0 +1,202 @@
+import Foundation
+
+// GitHub REST calls and sign-in, made from the phone. The token goes only to api.github.com.
+enum GitHubAPI {
+    static let base = "https://api.github.com"
+    // OAuth App client ID. Public, not a secret.
+    static let clientId = "Ov23li9tZU8zHrJeX1YC"
+
+    private static func send(_ path: String, token: String?) async throws -> (Data, HTTPURLResponse) {
+        guard let url = URL(string: base + path) else { throw BackendError("Bad GitHub address.") }
+        var req = URLRequest(url: url)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw BackendError("Couldn't reach GitHub. Check your connection.")
+        }
+        guard let http = resp as? HTTPURLResponse else { throw BackendError("GitHub returned no answer.") }
+        switch http.statusCode {
+        case 200..<300: return (data, http)
+        case 401: throw BackendError("GitHub did not accept the token. Check it and try again.")
+        case 403: throw BackendError("GitHub refused the request. The token may lack access, or the rate limit was reached.")
+        case 404: throw BackendError("Repo not found, or the token can't see it.")
+        default: throw BackendError("GitHub returned \(http.statusCode).")
+        }
+    }
+
+    private static func json<T: Decodable>(_ type: T.Type, _ path: String, token: String?) async throws -> T {
+        let (data, _) = try await send(path, token: token)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    // Total items in a list endpoint, read from the Link header's last page.
+    private static func count(_ path: String, token: String?) async throws -> Int {
+        let sep = path.contains("?") ? "&" : "?"
+        let (data, http) = try await send("\(path)\(sep)per_page=1", token: token)
+        if let link = http.value(forHTTPHeaderField: "Link"), let rel = link.range(of: "rel=\"last\"") {
+            let head = link[..<rel.lowerBound]
+            if let p = head.range(of: "page=", options: .backwards),
+               let n = Int(head[p.upperBound...].prefix { $0.isNumber }) {
+                return n
+            }
+        }
+        return (try? JSONSerialization.jsonObject(with: data) as? [Any])?.count ?? 0
+    }
+
+    // Every open PR, 100 at a time, so the review count is exact.
+    private static func openPulls(_ base: String, token: String?) async throws -> [GhPull] {
+        var out: [GhPull] = []
+        var page = 1
+        while true {
+            let items = try await json([GhPull].self, "\(base)/pulls?state=open&per_page=100&page=\(page)", token: token)
+            out += items
+            if items.count < 100 { return out }
+            page += 1
+        }
+    }
+
+    static func summary(owner: String, repo: String, token: String?) async throws -> RepoSummary {
+        let base = "/repos/\(owner)/\(repo)"
+        let info = try await json(GhRepo.self, base, token: token)
+        let branches = try await count("\(base)/branches", token: token)
+        let openPrs = try await count("\(base)/pulls?state=open", token: token)
+        let pulls = try await openPulls(base, token: token)
+        return RepoSummary(
+            isPublic: !info.isPrivate,
+            pushed: info.pushedAt.map { agoPhrase(parseISO($0)) } ?? "never",
+            defaultBranch: info.defaultBranch,
+            openPrs: openPrs,
+            branches: branches,
+            needsReview: pulls.filter { !$0.requestedReviewers.isEmpty }.count
+        )
+    }
+
+    static func timeline(owner: String, repo: String, defaultBranch: String, token: String?) async throws -> [Commit] {
+        let base = "/repos/\(owner)/\(repo)"
+        let commits = try await json([GhCommit].self, "\(base)/commits?sha=\(enc(defaultBranch))&per_page=60", token: token)
+        let branches = try await json([GhBranch].self, "\(base)/branches?per_page=100", token: token)
+        var heads: [String: String] = [:]
+        for b in branches { heads[b.commit.sha] = b.name }
+        let raw = commits.map { c in
+            RawCommit(
+                sha: c.sha,
+                title: c.commit.message.components(separatedBy: "\n").first.flatMap { $0.isEmpty ? nil : $0 } ?? "(no message)",
+                author: c.author?.login ?? c.commit.author?.name ?? "unknown",
+                date: parseISO(c.commit.author?.date),
+                parents: c.parents.map { $0.sha }
+            )
+        }
+        return buildCommits(raw, heads: heads, defaultBranch: defaultBranch)
+    }
+
+    // MARK: Sign-in (GitHub device flow)
+
+    struct DeviceCode: Decodable {
+        let device_code: String
+        let user_code: String
+        let verification_uri: String
+        let expires_in: Int
+        let interval: Int
+    }
+
+    private struct TokenReply: Decodable {
+        let access_token: String?
+        let error: String?
+        let error_description: String?
+    }
+
+    static func requestDeviceCode() async throws -> DeviceCode {
+        try await postForm("https://github.com/login/device/code", ["client_id": clientId, "scope": "repo"])
+    }
+
+    // Polls until the user approves on github.com, denies, or the code expires.
+    static func pollForToken(_ code: DeviceCode) async throws -> String {
+        var interval = Double(max(code.interval, 5))
+        let deadline = Date().addingTimeInterval(Double(code.expires_in))
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            try Task.checkCancellation()
+            let reply: TokenReply = try await postForm("https://github.com/login/oauth/access_token", [
+                "client_id": clientId,
+                "device_code": code.device_code,
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            ])
+            if let token = reply.access_token { return token }
+            switch reply.error {
+            case "authorization_pending": continue
+            case "slow_down": interval += 5
+            case "access_denied": throw BackendError("You said no on GitHub. Try again when you are ready.")
+            case "expired_token": throw BackendError("The code expired. Start sign-in again.")
+            default: throw BackendError(reply.error_description ?? "Sign-in failed. Try again.")
+            }
+        }
+        throw BackendError("The code expired. Start sign-in again.")
+    }
+
+    private static func postForm<T: Decodable>(_ url: String, _ params: [String: String]) async throws -> T {
+        var req = URLRequest(url: URL(string: url)!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = params.map { "\(enc($0.key))=\(enc($0.value))" }.joined(separator: "&").data(using: .utf8)
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw BackendError("Couldn't reach GitHub. Check your connection.")
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw BackendError("GitHub returned an error during sign-in.")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+// MARK: Response shapes
+
+private struct GhRepo: Decodable {
+    let isPrivate: Bool
+    let pushedAt: String?
+    let defaultBranch: String
+    enum CodingKeys: String, CodingKey {
+        case isPrivate = "private"
+        case pushedAt = "pushed_at"
+        case defaultBranch = "default_branch"
+    }
+}
+
+private struct GhUser: Decodable { let login: String? }
+
+private struct GhPull: Decodable {
+    let requestedReviewers: [GhUser]
+    enum CodingKeys: String, CodingKey { case requestedReviewers = "requested_reviewers" }
+}
+
+private struct GhBranch: Decodable {
+    let name: String
+    let commit: Sha
+    struct Sha: Decodable { let sha: String }
+}
+
+private struct GhCommit: Decodable {
+    let sha: String
+    let commit: Inner
+    let author: GhUser?
+    let parents: [Sha]
+    struct Sha: Decodable { let sha: String }
+    struct Inner: Decodable {
+        let message: String
+        let author: Who?
+    }
+    struct Who: Decodable {
+        let name: String?
+        let date: String?
+    }
+}
