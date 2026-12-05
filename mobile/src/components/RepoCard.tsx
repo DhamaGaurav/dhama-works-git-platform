@@ -16,8 +16,9 @@ type Props = {
 export function RepoCard({ repo, edge, theme, onPress }: Props) {
   const { c } = theme;
   const isPublic = repo.visibility === 'public';
-  const shortName = repo.name.split('/')[1];
-  const owner = repo.name.split('/')[0];
+  const cut = repo.name.lastIndexOf('/');
+  const owner = repo.name.slice(0, cut);
+  const shortName = repo.name.slice(cut + 1);
 
   return (
     <Pressable
@@ -32,7 +33,7 @@ export function RepoCard({ repo, edge, theme, onPress }: Props) {
       <View style={[styles.band, { backgroundColor: edge }]} />
       <View style={styles.header}>
         <View style={styles.titleCol}>
-          <Text style={[styles.owner, { color: c.muted }]}>{owner}/</Text>
+          <Text style={[styles.owner, { color: c.muted }]} numberOfLines={1}>{owner}/</Text>
           <Text style={[styles.name, { color: c.ink }]} numberOfLines={1}>{shortName}</Text>
         </View>
         <View style={[styles.chip, { backgroundColor: isPublic ? c.pubBg : c.privBg }]}>

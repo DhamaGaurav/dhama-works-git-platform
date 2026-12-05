@@ -57,6 +57,17 @@ async function ghCount(path: string, token: string | null): Promise<number> {
   return ((await res.json()) as unknown[]).length;
 }
 
+/// Every item of a list endpoint, read page by page (100 at a time) until a short page.
+async function ghAllPages<T>(path: string, token: string | null): Promise<T[]> {
+  const sep = path.includes('?') ? '&' : '?';
+  const out: T[] = [];
+  for (let page = 1; ; page++) {
+    const items = await gh<T[]>(`${path}${sep}per_page=100&page=${page}`, token);
+    out.push(...items);
+    if (items.length < 100) return out;
+  }
+}
+
 export type RepoSummary = {
   visibility: Visibility;
   pushed: string;
@@ -72,7 +83,7 @@ export async function fetchRepoSummary(owner: string, repo: string, token: strin
     gh<GhRepo>(base, token),
     ghCount(`${base}/branches`, token),
     ghCount(`${base}/pulls?state=open`, token),
-    gh<GhPull[]>(`${base}/pulls?state=open&per_page=100`, token),
+    ghAllPages<GhPull>(`${base}/pulls?state=open`, token),
   ]);
   return {
     visibility: info.private ? 'private' : 'public',
@@ -80,7 +91,7 @@ export async function fetchRepoSummary(owner: string, repo: string, token: strin
     defaultBranch: info.default_branch,
     openPrs,
     branches: branchCount,
-    // Counted from the first 100 open PRs; a repo with more than 100 may undercount here.
+    // Counted over every open PR, not just the first page.
     needsReview: pulls.filter((p) => p.requested_reviewers.length > 0).length,
   };
 }

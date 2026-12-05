@@ -61,7 +61,7 @@ export default function ReposHome() {
       {cards && cards.length === 0 ? (
         <View style={styles.empty}>
           <Text style={[styles.emptyText, { color: c.muted }]}>
-            No repos yet. Tap Add and paste a GitHub repo, like owner/repo.
+            No repos yet. Tap Add and paste a GitHub repo, like owner/repo, or an Azure DevOps repo address.
           </Text>
         </View>
       ) : (
