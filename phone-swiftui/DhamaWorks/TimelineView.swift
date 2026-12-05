@@ -1,187 +1,239 @@
 import SwiftUI
 
-// Timeline: one lane graph on the left, commit rows beside it. Newest at the top.
+// Route to a branch's detail screen.
+struct BranchRoute: Hashable {
+    let repoID: String
+    let branch: String
+}
+
+private struct ScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+// Timeline: the lane graph in a window, with floating cards for the latest branches.
+// The window sits between a haze over the title (top 130pt) and a haze over the bottom.
 struct TimelineView: View {
-    let id: String
-    @Environment(\.colorScheme) private var colorScheme
+    let repoID: String
+    @EnvironmentObject private var app: AppState
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
+    @State private var offset: CGFloat = 0
+    @State private var selected: Commit?
 
-    @State private var name = ""
-    @State private var commits: [Commit] = []
-    @State private var error: String?
-    @State private var loading = true
-    @State private var confirmRemove = false
+    private static let titleHeight: CGFloat = 130
+    private static let windowHeight: CGFloat = 560
+    private static let cardHeight: Double = 52
+    private static let cardWidth: CGFloat = 170
 
-    private let rowH = GraphLayout.rowH
+    private let data = SampleData.timeline()
 
     var body: some View {
-        Group {
-            if let error, commits.isEmpty {
-                VStack(spacing: 14) {
-                    Text(error)
-                        .font(.system(size: 14))
-                        .foregroundStyle(Pal.warn)
-                        .multilineTextAlignment(.center)
-                    Button("Try again") { Task { await load() } }
-                        .buttonStyle(.borderedProminent)
-                }
-                .padding(24)
-            } else if loading && commits.isEmpty {
-                Text("Loading commits…")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Pal.muted)
-            } else if commits.isEmpty {
-                Text("No commits to show yet.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Pal.muted)
-            } else {
-                timeline
+        let repo = app.repo(id: repoID)
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                titleArea(repo: repo)
+                    .frame(height: Self.titleHeight)
+                    .background(.ultraThinMaterial)
+                    .overlay(Pal.haze)
+
+                window(width: geo.size.width - 16)
+                    .padding(.horizontal, 8)
+
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.ultraThinMaterial)
+                    .overlay(Pal.haze)
             }
+            .ignoresSafeArea(edges: [.top, .bottom])
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Pal.ground.ignoresSafeArea())
-        .safeAreaInset(edge: .top) { topBar }
         .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog("Remove this repo?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                RepoStore.remove(id)
-                dismiss()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("It stays on the service; it only leaves this list.")
+        .navigationDestination(for: BranchRoute.self) { route in
+            BranchDetailView(route: route)
         }
-        .task(id: id) { await load() }
-        .refreshable { await load() }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 8) {
-            BackCircle { dismiss() }
-            Text(name.isEmpty ? "Loading…" : name)
-                .font(.system(size: 12, design: .monospaced))
+    private func titleArea(repo: Repo?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                BackCircle { dismiss() }
+                Text(repo.map { "\($0.owner)/\($0.name)" } ?? "")
+                    .font(Type.mono(12))
+                    .foregroundStyle(Pal.muted)
+                    .lineLimit(1)
+                Spacer()
+            }
+            Text("Timeline")
+                .font(Type.text(30, .heavy))
+                .tracking(-0.9)
+                .foregroundStyle(Pal.ink)
+            Text(subline)
+                .font(Type.mono(12))
                 .foregroundStyle(Pal.muted)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity)
-            Button("Remove") { confirmRemove = true }
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Pal.crit)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-        .background(Pal.ground)
+        .padding(.horizontal, Metrics.margin)
+        .padding(.top, 62)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var timeline: some View {
-        let dark = colorScheme == .dark
-        let width = GraphLayout.width(commits)
-        let graphWidth = width + 8
-        let height = rowH * CGFloat(commits.count)
-        return ScrollView {
-            ZStack(alignment: .topLeading) {
-                Canvas { ctx, _ in
-                    drawGraph(ctx, dark: dark)
-                }
-                .frame(width: width, height: height)
+    private var subline: String {
+        if let selected {
+            return "\(selected.sha) · \(selected.title)"
+        }
+        let branches = data.branches.count
+        return "main · \(branches) branches"
+    }
 
-                VStack(spacing: 0) {
-                    ForEach(commits) { commit in
-                        row(commit)
-                            .frame(height: rowH)
+    // The graph window. Nodes and lines are drawn in one Canvas; cards sit on top, in the same scroll.
+    private func window(width: CGFloat) -> some View {
+        let commits = data.commits
+        let maxLane = commits.map(\.lane).max() ?? 0
+        let rowH = GraphGeometry.rowHeight
+        let contentH = CGFloat(rowH) * CGFloat(commits.count) + CGFloat(rowH)
+        let cardLeft = CGFloat(GraphGeometry.width(maxLane: maxLane)) + 18
+        let placed = cards(cardLeft: cardLeft, width: width)
+
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Pal.card)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                ZStack(alignment: .topLeading) {
+                    Canvas { ctx, _ in
+                        drawGraph(&ctx, commits: commits, cardLeft: cardLeft)
+                    }
+                    .frame(width: width, height: contentH)
+
+                    ForEach(placed) { place in
+                        NavigationLink(value: BranchRoute(repoID: repoID, branch: place.branch.name)) {
+                            branchCard(place.branch, width: width - cardLeft - 10)
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: cardLeft, y: place.top)
                     }
                 }
-                .padding(.leading, graphWidth)
+                .frame(width: width, height: contentH, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .gesture(
+                    SpatialTapGesture().onEnded { value in
+                        selectNearest(value.location, commits: commits)
+                    }
+                )
+                .background(
+                    GeometryReader { g in
+                        Color.clear.preference(
+                            key: ScrollOffsetKey.self,
+                            value: -g.frame(in: .named("timelineScroll")).minY
+                        )
+                    }
+                )
             }
-            .frame(height: height)
-            .padding(.bottom, 120)
+            .coordinateSpace(name: "timelineScroll")
+            .onPreferenceChange(ScrollOffsetKey.self) { offset = $0 }
         }
+        .frame(width: width, height: Self.windowHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.windowLine, lineWidth: 1))
     }
 
-    private func row(_ commit: Commit) -> some View {
-        HStack(spacing: 8) {
+    // Latest three branches, placed by the solver. A card is dropped when its node leaves the window.
+    private func cards(cardLeft: CGFloat, width: CGFloat) -> [CardPlace] {
+        let latest = data.branches.sorted { $0.tipRow < $1.tipRow }.prefix(3)
+        let h = Self.cardHeight
+        let targets = latest.map { GraphGeometry.y($0.tipRow) - h / 2 }
+        let tops = CardLayout.tops(targets: targets, heights: latest.map { _ in h })
+        var out: [CardPlace] = []
+        for (i, branch) in latest.enumerated() {
+            let nodeY = GraphGeometry.y(branch.tipRow)
+            let visible = nodeY >= Double(offset) - 80 && nodeY <= Double(offset) + Double(Self.windowHeight) + 80
+            guard visible else { continue }
+            out.append(CardPlace(branch: branch, top: CGFloat(tops[i]), nodeY: nodeY))
+        }
+        return out
+    }
+
+    private func branchCard(_ branch: BranchInfo, width: CGFloat) -> some View {
+        let color = branchColor(branchColorIndex(name: branch.name, isDefault: branch.isDefault))
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(color)
+                .frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
-                Text(commit.title)
-                    .font(.system(size: 14, weight: .bold))
+                Text(branch.name)
+                    .font(Type.mono(12, .semibold))
                     .foregroundStyle(Pal.ink)
                     .lineLimit(1)
-                Text("\(commit.sha) · \(commit.author) · \(commit.age)")
-                    .font(.system(size: 12))
+                Text(branch.merged ? "Merged · \(branch.age)" : "Open · \(branch.age)")
+                    .font(Type.text(11))
                     .foregroundStyle(Pal.muted)
-                    .lineLimit(1)
             }
-            Spacer(minLength: 4)
-            Text(commit.branch)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Pal.muted)
-                .lineLimit(1)
-                .frame(maxWidth: 120, alignment: .leading)
-                .padding(.leading, 9)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(laneColor(commit.lane)).frame(width: 3)
-                }
+            Spacer(minLength: 0)
         }
-        .padding(.trailing, 24)
+        .padding(.horizontal, 10)
+        .frame(width: width, height: Self.cardHeight, alignment: .leading)
+        .card(radius: 14)
     }
 
-    // Lane geometry is the same as the Expo app's layout.ts.
-    private func drawGraph(_ ctx: GraphicsContext, dark: Bool) {
-        for (row, commit) in commits.enumerated() {
-            for link in commit.links {
-                let x1 = GraphLayout.x(commit.lane), y1 = GraphLayout.y(row)
-                let x2 = GraphLayout.x(link.lane), y2 = GraphLayout.y(link.row)
+    private func drawGraph(_ ctx: inout GraphicsContext, commits: [Commit], cardLeft: CGFloat) {
+        let dark = scheme == .dark
+        // Lines: straight in a lane, one S-bend where a link changes lane.
+        for (row, c) in commits.enumerated() {
+            let color = branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)
+            for link in c.links {
+                let from = (x: GraphGeometry.x(c.lane), y: GraphGeometry.y(row))
+                let to = (x: GraphGeometry.x(link.lane), y: GraphGeometry.y(link.row))
                 var path = Path()
-                path.move(to: CGPoint(x: x1, y: y1))
-                if x1 == x2 {
-                    path.addLine(to: CGPoint(x: x2, y: y2))
+                path.move(to: CGPoint(x: from.x, y: from.y))
+                let seg = GraphGeometry.segment(from: from, to: to)
+                if seg.isStraight {
+                    path.addLine(to: CGPoint(x: to.x, y: to.y))
                 } else {
-                    let bend = min(GraphLayout.bendMax, (y2 - y1) * 0.4)
+                    let bend = CGFloat(seg.bend)
                     path.addCurve(
-                        to: CGPoint(x: x2, y: y2),
-                        control1: CGPoint(x: x1, y: y1 + bend),
-                        control2: CGPoint(x: x2, y: y2 - bend)
+                        to: CGPoint(x: to.x, y: to.y),
+                        control1: CGPoint(x: from.x, y: from.y + bend),
+                        control2: CGPoint(x: to.x, y: to.y - bend)
                     )
                 }
-                ctx.stroke(path, with: .color(laneUIColor(commit.lane, dark: dark)), lineWidth: 2)
+                ctx.stroke(path, with: .color(color), lineWidth: 2)
             }
         }
-        for (row, commit) in commits.enumerated() {
+        // Nodes. The tip of the default branch gets a ground ring.
+        for (row, c) in commits.enumerated() {
             let isTip = row == 0
-            let r = isTip ? GraphLayout.tipR : GraphLayout.nodeR
-            let center = CGPoint(x: GraphLayout.x(commit.lane), y: GraphLayout.y(row))
-            let circle = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-            ctx.fill(circle, with: .color(laneUIColor(commit.lane, dark: dark)))
+            let r = CGFloat(isTip ? GraphGeometry.tipRadius : GraphGeometry.nodeRadius)
+            let cx = CGFloat(GraphGeometry.x(c.lane))
+            let cy = CGFloat(GraphGeometry.y(row))
+            let color = branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)
+            let node = Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+            ctx.fill(node, with: .color(color))
             if isTip {
-                let ground = dark ? Color(uiColor: UIColor(hex: 0x17120F)) : Color(uiColor: UIColor(hex: 0xFBF5EC))
-                ctx.stroke(circle, with: .color(ground), lineWidth: 2)
+                let ground = dark ? UIColor(hex: 0x17120F) : UIColor(hex: 0xFBF5EC)
+                ctx.stroke(node, with: .color(Color(uiColor: ground)), lineWidth: 2)
             }
         }
     }
 
-    private func load() async {
-        loading = true
-        defer { loading = false }
-        do {
-            let result = try await RepoStore.timeline(id)
-            name = result.name
-            commits = result.commits
-            error = nil
-        } catch {
-            self.error = messageOf(error)
+    // Tapping a node selects its commit. Taps further than 14pt from any node do nothing.
+    private func selectNearest(_ point: CGPoint, commits: [Commit]) {
+        var best: (commit: Commit, dist: CGFloat)?
+        for (row, c) in commits.enumerated() {
+            let dx = CGFloat(GraphGeometry.x(c.lane)) - point.x
+            let dy = CGFloat(GraphGeometry.y(row)) - point.y
+            let dist = (dx * dx + dy * dy).squareRoot()
+            if dist < 14, best == nil || dist < best!.dist {
+                best = (c, dist)
+            }
         }
+        if let best { selected = best.commit }
     }
 }
 
-enum GraphLayout {
-    static let rowH: CGFloat = 56
-    static let nodeR: CGFloat = 4.5
-    static let tipR: CGFloat = 6
-    static let bendMax: CGFloat = 26
-
-    static func x(_ lane: Int) -> CGFloat { 17 + 20 * CGFloat(lane) }
-    static func y(_ row: Int) -> CGFloat { rowH * CGFloat(row) + rowH / 2 }
-
-    static func width(_ commits: [Commit]) -> CGFloat {
-        let maxLane = commits.map(\.lane).max() ?? 0
-        return x(maxLane) + 17
-    }
+private struct CardPlace: Identifiable {
+    var id: String { branch.name }
+    let branch: BranchInfo
+    let top: CGFloat
+    let nodeY: Double
 }

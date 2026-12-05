@@ -1,6 +1,76 @@
 import Foundation
 
-// A tracked repo, saved on the phone. Repos saved before Azure support have no provider: those are GitHub.
+// MARK: Screen models (what the views draw)
+
+enum Provider: String, CaseIterable, Identifiable {
+    case github = "GitHub"
+    case azure = "Azure DevOps"
+    var id: String { rawValue }
+    var chip: String { self == .github ? "GH" : "AZ" }
+}
+
+struct Repo: Identifiable, Hashable {
+    let id: String
+    let provider: Provider
+    let owner: String
+    let name: String
+    let isPublic: Bool
+    let defaultBranch: String
+    let openPRs: Int
+    let branches: Int
+    let needReview: Int
+    let readyToMerge: Int
+    let pushed: String
+    let sparkline: [Int]
+    // A few commits for the mini graph on the card.
+    let preview: [Commit]
+
+    var fullName: String { owner.isEmpty ? name : "\(owner)/\(name)" }
+}
+
+struct BranchInfo: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let isDefault: Bool
+    let merged: Bool
+    let tipRow: Int
+    let age: String
+}
+
+struct Link: Equatable {
+    var row: Int
+    var lane: Int
+}
+typealias GraphLink = Link
+
+struct Commit: Identifiable, Hashable {
+    var id: String
+    var sha: String
+    var title: String
+    var author: String
+    var age: String
+    var branch: String
+    var lane: Int
+    var links: [GraphLink]
+    var isDefaultBranch: Bool = false
+
+    static func == (a: Commit, b: Commit) -> Bool { a.id == b.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct Person: Identifiable {
+    let id: String
+    let name: String
+    let initials: String
+    let colorIndex: Int
+    let open: Int
+    let merged: Int
+    let repos: [String]
+    let lastActive: String
+}
+
+// MARK: Tracked repos saved by the app (provider data, for the wiring that comes later)
+
 struct Tracked: Codable, Identifiable, Equatable {
     var id: String
     var provider: String?
@@ -30,22 +100,6 @@ struct RepoCardState: Identifiable {
     var name: String
     var summary: RepoSummary?
     var error: String?
-}
-
-struct GraphLink: Equatable {
-    var row: Int
-    var lane: Int
-}
-
-struct Commit: Identifiable {
-    var id: String
-    var sha: String
-    var title: String
-    var author: String
-    var age: String
-    var branch: String
-    var lane: Int
-    var links: [GraphLink]
 }
 
 // What a provider returns for one commit, before lanes are worked out.
