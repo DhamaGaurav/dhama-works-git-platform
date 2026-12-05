@@ -156,8 +156,9 @@ enum GitHubAPI {
         } catch {
             throw BackendError("Couldn't reach GitHub. Check your connection.")
         }
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
-            throw BackendError("GitHub returned an error during sign-in.")
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else {
+            throw BackendError("GitHub returned HTTP \(code) during sign-in.")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
