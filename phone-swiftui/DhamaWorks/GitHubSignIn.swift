@@ -15,6 +15,7 @@ struct GitHubSignIn: View {
     @State private var error: String?
     @State private var busy = false
     @State private var poller: Task<Void, Never>?
+    @State private var running = false
     @State private var detent: PresentationDetent = .height(340)
 
     var body: some View {
@@ -49,7 +50,7 @@ struct GitHubSignIn: View {
                         .font(Type.text(13))
                         .foregroundStyle(Pal.muted)
                         .multilineTextAlignment(.center)
-                    Button("I've approved it: check now") { poll(code) }
+                    Button("I've approved it: check now") { poll(code, manual: true) }
                         .font(Type.text(14, .bold))
                         .foregroundStyle(Pal.accent)
                 }
@@ -100,11 +101,17 @@ struct GitHubSignIn: View {
         }
     }
 
-    private func poll(_ dc: GitHubAPI.DeviceCode) {
+    // Starts the check loop. A background or foreground change does not restart a loop that is
+    // already running (restarting it sends an extra request each time, which makes GitHub slow
+    // the checks down). "Check now" restarts it on purpose.
+    private func poll(_ dc: GitHubAPI.DeviceCode, manual: Bool = false) {
+        if !manual && running { return }
         poller?.cancel()
+        running = true
         error = nil
         status = "Checking GitHub…"
         poller = Task {
+            defer { running = false }
             do {
                 let token = try await GitHubAPI.pollForToken(dc) { text in status = text }
                 NSLog("[signin] token received")

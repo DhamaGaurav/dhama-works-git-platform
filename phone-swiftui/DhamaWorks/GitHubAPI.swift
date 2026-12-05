@@ -122,11 +122,21 @@ enum GitHubAPI {
         let deadline = Date().addingTimeInterval(Double(code.expires_in))
         while Date() < deadline {
             try Task.checkCancellation()
-            let reply: TokenReply = try await postForm("https://github.com/login/oauth/access_token", [
-                "client_id": clientId,
-                "device_code": code.device_code,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            ])
+            let reply: TokenReply
+            do {
+                reply = try await postForm("https://github.com/login/oauth/access_token", [
+                    "client_id": clientId,
+                    "device_code": code.device_code,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                ])
+            } catch {
+                // A dropped connection (for example while Safari was in front) is not the end of
+                // sign-in: wait and try again until the code expires.
+                NSLog("[signin] check failed, retrying: \(error)")
+                await progress("Connection problem. Trying again…")
+                try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                continue
+            }
             if let token = reply.access_token { return token }
             switch reply.error {
             case "authorization_pending":
