@@ -97,7 +97,9 @@ struct IconCircle: View {
 struct FooterCapsule<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        content
+        HStack(spacing: 12) {
+            content
+        }
             .padding(.horizontal, 20)
             .frame(height: Metrics.footerHeight)
             .frame(maxWidth: .infinity)

@@ -98,6 +98,7 @@ struct ConnectView: View {
     @Environment(\.dismiss) private var dismiss
     let onContinue: () -> Void
     @State private var sheetFor: Provider?
+    @State private var signInGitHub = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -153,6 +154,9 @@ struct ConnectView: View {
         .sheet(item: $sheetFor) { provider in
             TokenSheet(provider: provider)
         }
+        .sheet(isPresented: $signInGitHub) {
+            GitHubSignIn()
+        }
     }
 
     private func providerCard(_ provider: Provider) -> some View {
@@ -173,7 +177,16 @@ struct ConnectView: View {
             }
             Spacer()
             if !connected {
-                PillButton(title: "Connect") { sheetFor = provider }
+                VStack(alignment: .trailing, spacing: 6) {
+                    PillButton(title: provider == .github ? "Sign in" : "Connect") {
+                        if provider == .github { signInGitHub = true } else { sheetFor = provider }
+                    }
+                    if provider == .github {
+                        Button("Use a token") { sheetFor = provider }
+                            .font(Type.text(12, .bold))
+                            .foregroundStyle(Pal.muted)
+                    }
+                }
             }
         }
         .padding(16)

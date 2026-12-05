@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = "system"
     @State private var showAdd = false
     @State private var sheetFor: Provider?
+    @State private var signInGitHub = false
 
     var body: some View {
         ScrollView {
@@ -87,6 +88,9 @@ struct SettingsView: View {
         .sheet(item: $sheetFor) { provider in
             TokenSheet(provider: provider)
         }
+        .sheet(isPresented: $signInGitHub) {
+            GitHubSignIn()
+        }
     }
 
     private func accountRow(_ provider: Provider) -> some View {
@@ -107,7 +111,16 @@ struct SettingsView: View {
             }
             Spacer()
             if !connected {
-                PillButton(title: "Connect") { sheetFor = provider }
+                VStack(alignment: .trailing, spacing: 6) {
+                    PillButton(title: provider == .github ? "Sign in" : "Connect") {
+                        if provider == .github { signInGitHub = true } else { sheetFor = provider }
+                    }
+                    if provider == .github {
+                        Button("Use a token") { sheetFor = provider }
+                            .font(Type.text(12, .bold))
+                            .foregroundStyle(Pal.muted)
+                    }
+                }
             }
         }
         .padding(.vertical, 14)
