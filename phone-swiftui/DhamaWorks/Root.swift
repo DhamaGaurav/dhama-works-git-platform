@@ -174,18 +174,16 @@ struct ConnectView: View {
                 Text(connected ? "Connected" : "Read-only, repos you pick")
                     .font(Type.text(12))
                     .foregroundStyle(connected ? Pal.good : Pal.muted)
+                if provider == .github && !connected {
+                    Button("Use a token") { sheetFor = provider }
+                        .font(Type.text(12, .bold))
+                        .foregroundStyle(Pal.accent)
+                }
             }
             Spacer()
             if !connected {
-                VStack(alignment: .trailing, spacing: 6) {
-                    PillButton(title: provider == .github ? "Sign in" : "Connect") {
-                        if provider == .github { signInGitHub = true } else { sheetFor = provider }
-                    }
-                    if provider == .github {
-                        Button("Use a token") { sheetFor = provider }
-                            .font(Type.text(12, .bold))
-                            .foregroundStyle(Pal.muted)
-                    }
+                PillButton(title: provider == .github ? "Sign in" : "Connect") {
+                    if provider == .github { signInGitHub = true } else { sheetFor = provider }
                 }
             }
         }

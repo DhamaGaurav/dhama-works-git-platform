@@ -2,7 +2,8 @@ import SwiftUI
 
 // Sign in with GitHub (device flow). The user approves a short code on github.com; the token goes
 // to the Keychain. Polling restarts when the app returns to the front, because iOS pauses background
-// work while Safari is open. Everything is centred in the sheet.
+// work while Safari is open. The sheet opens at a fixed short height and grows to full height once the code
+// is shown, so there is no empty space above or below the content.
 struct GitHubSignIn: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -14,9 +15,10 @@ struct GitHubSignIn: View {
     @State private var error: String?
     @State private var busy = false
     @State private var poller: Task<Void, Never>?
+    @State private var detent: PresentationDetent = .height(340)
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 20) {
             VStack(spacing: 6) {
                 Text("Sign in to GitHub")
                     .font(Type.text(28, .heavy))
@@ -27,9 +29,6 @@ struct GitHubSignIn: View {
                     .foregroundStyle(Pal.muted)
                     .multilineTextAlignment(.center)
             }
-            .padding(.top, 16)
-
-            Spacer(minLength: 24)
 
             if let code {
                 VStack(spacing: 14) {
@@ -57,6 +56,11 @@ struct GitHubSignIn: View {
                 .padding(20)
                 .frame(maxWidth: .infinity)
                 .card(radius: 18)
+            } else {
+                PillButton(title: busy ? "Starting…" : "Sign in with GitHub", enabled: !busy) {
+                    start()
+                }
+                .frame(maxWidth: .infinity)
             }
 
             if let error {
@@ -64,22 +68,13 @@ struct GitHubSignIn: View {
                     .font(Type.text(13))
                     .foregroundStyle(Pal.warn)
                     .multilineTextAlignment(.center)
-                    .padding(.top, 16)
-            }
-
-            Spacer(minLength: 24)
-
-            if code == nil {
-                PillButton(title: busy ? "Starting…" : "Sign in with GitHub", enabled: !busy) {
-                    start()
-                }
-                .padding(.bottom, 36)
             }
         }
         .padding(.horizontal, Metrics.margin)
-        .padding(.top, 24)
+        .padding(.vertical, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Pal.ground.ignoresSafeArea())
+        .presentationDetents([.height(340), .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, let code { poll(code) }
@@ -95,6 +90,7 @@ struct GitHubSignIn: View {
             do {
                 let dc = try await GitHubAPI.requestDeviceCode()
                 code = dc
+                detent = .large
                 status = "Waiting for you to approve on GitHub…"
                 if let url = URL(string: dc.verification_uri) { openURL(url) }
                 poll(dc)
