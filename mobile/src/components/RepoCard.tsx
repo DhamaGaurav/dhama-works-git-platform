@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { Repo } from '../data/mock';
+import type { Repo } from '../data/types';
 import type { Theme } from '../theme/useTheme';
 import { radius, space } from '../theme/tokens';
 

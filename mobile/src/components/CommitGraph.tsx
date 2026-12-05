@@ -1,7 +1,7 @@
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { NODE_R, TIP_R, type GraphGeometry, layoutGraph } from '../graph/layout';
-import type { Commit } from '../data/mock';
+import type { Commit } from '../data/types';
 import type { Theme } from '../theme/useTheme';
 
 type Props = {

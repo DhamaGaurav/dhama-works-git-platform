@@ -1,25 +1,37 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useTimeline } from '../../backend/hooks';
+import { removeRepo } from '../../backend/repos';
 import { CommitGraph } from '../../components/CommitGraph';
-import { commitsByRepo, findRepo } from '../../data/mock';
 import { ROW_H, layoutGraph } from '../../graph/layout';
 import { useTheme } from '../../theme/useTheme';
 import { radius, space } from '../../theme/tokens';
 
 // Timeline: one lane graph on the left, commit rows beside it. Newest at top.
-// The graph and the rows share ROW_H, so a node always sits level with its
-// commit text.
 export default function Timeline() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const { c, lanes } = theme;
+  const { status, name, commits, error, reload } = useTimeline(id);
 
-  const repo = findRepo(id);
-  const commits = commitsByRepo[id] ?? [];
   const geometry = layoutGraph(commits);
   const graphWidth = geometry.width + space.sm;
+
+  function confirmRemove() {
+    Alert.alert('Remove this repo?', 'It stays on GitHub; it only leaves this list.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          await removeRepo(id);
+          router.back();
+        },
+      },
+    ]);
+  }
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.ground }]} edges={['top']}>
@@ -33,12 +45,25 @@ export default function Timeline() {
           <Text style={[styles.backText, { color: c.ink }]}>‹</Text>
         </Pressable>
         <Text style={[styles.repoName, { color: c.muted }]} numberOfLines={1}>
-          {repo?.name ?? 'Unknown repo'}
+          {name || 'Loading…'}
         </Text>
-        <View style={styles.spacer} />
+        <Pressable onPress={confirmRemove} accessibilityRole="button" accessibilityLabel="Remove repo">
+          <Text style={[styles.remove, { color: c.crit }]}>Remove</Text>
+        </Pressable>
       </View>
 
-      {commits.length === 0 ? (
+      {status === 'error' ? (
+        <View style={styles.empty}>
+          <Text style={[styles.emptyText, { color: c.warn }]}>{error}</Text>
+          <Pressable onPress={reload} accessibilityRole="button" style={[styles.retry, { backgroundColor: c.accent }]}>
+            <Text style={[styles.retryText, { color: c.accentInk }]}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : status === 'loading' && commits.length === 0 ? (
+        <View style={styles.empty}>
+          <Text style={[styles.emptyText, { color: c.muted }]}>Loading commits…</Text>
+        </View>
+      ) : commits.length === 0 ? (
         <View style={styles.empty}>
           <Text style={[styles.emptyText, { color: c.muted }]}>No commits to show yet.</Text>
         </View>
@@ -52,11 +77,8 @@ export default function Timeline() {
               const lane = lanes[commit.lane % lanes.length];
               return (
                 <View
-                  key={commit.sha}
-                  style={[
-                    styles.row,
-                    { height: ROW_H, top: row * ROW_H, left: graphWidth, right: 0 },
-                  ]}
+                  key={`${commit.sha}-${row}`}
+                  style={[styles.row, { height: ROW_H, top: row * ROW_H, left: graphWidth, right: 0 }]}
                 >
                   <View style={styles.rowText}>
                     <Text style={[styles.title, { color: c.ink }]} numberOfLines={1}>
@@ -66,15 +88,9 @@ export default function Timeline() {
                       <Text style={styles.mono}>{commit.sha}</Text> · {commit.author} · {commit.age}
                     </Text>
                   </View>
-                  <View style={styles.rowRight}>
-                    <View style={[styles.branchTag, { borderLeftColor: lane }]}>
-                      <Text style={[styles.branchText, { color: c.muted }]} numberOfLines={1}>
-                        {commit.branch}
-                      </Text>
-                    </View>
-                    <Text style={[styles.diff, { color: c.muted }]}>
-                      <Text style={{ color: c.good }}>+{commit.add}</Text>{' '}
-                      <Text style={{ color: c.crit }}>−{commit.del}</Text>
+                  <View style={[styles.branchTag, { borderLeftColor: lane }]}>
+                    <Text style={[styles.branchText, { color: c.muted }]} numberOfLines={1}>
+                      {commit.branch}
                     </Text>
                   </View>
                 </View>
@@ -110,7 +126,7 @@ const styles = StyleSheet.create({
   },
   backText: { fontSize: 24, marginTop: -3 },
   repoName: { flex: 1, textAlign: 'center', fontSize: 12, fontFamily: 'monospace' },
-  spacer: { width: 36 },
+  remove: { fontSize: 13, fontWeight: '700' },
   graphCol: { position: 'absolute', left: 0, top: 0 },
   row: {
     position: 'absolute',
@@ -124,10 +140,10 @@ const styles = StyleSheet.create({
   title: { fontSize: 14, fontWeight: '700' },
   meta: { fontSize: 12 },
   mono: { fontFamily: 'monospace' },
-  rowRight: { alignItems: 'flex-end', gap: 3 },
   branchTag: { borderLeftWidth: 3, paddingLeft: 6, maxWidth: 120 },
   branchText: { fontSize: 11, fontFamily: 'monospace' },
-  diff: { fontSize: 11, fontFamily: 'monospace' },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  emptyText: { fontSize: 14 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xl },
+  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  retry: { borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10 },
+  retryText: { fontSize: 14, fontWeight: '700' },
 });

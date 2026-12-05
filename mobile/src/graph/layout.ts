@@ -4,7 +4,7 @@
 // - an S-bend (cubic) is drawn only where a link changes lane, with bend
 //   height min(26, dy * 0.4)
 // - newest commit at the top
-import type { Commit } from '../data/mock';
+import type { Commit } from '../data/types';
 
 export const ROW_H = 56;
 export const NODE_R = 4.5;
