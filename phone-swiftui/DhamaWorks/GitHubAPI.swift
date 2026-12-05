@@ -115,12 +115,12 @@ enum GitHubAPI {
         try await postForm("https://github.com/login/device/code", ["client_id": clientId, "scope": "repo"])
     }
 
-    // Polls until the user approves on github.com, denies, or the code expires.
-    static func pollForToken(_ code: DeviceCode) async throws -> String {
+    // Asks GitHub right away, then every few seconds, until the user approves, denies, or the code expires.
+    // `progress` tells the screen what happened on each check.
+    static func pollForToken(_ code: DeviceCode, progress: @escaping @MainActor (String) -> Void) async throws -> String {
         var interval = Double(max(code.interval, 5))
         let deadline = Date().addingTimeInterval(Double(code.expires_in))
         while Date() < deadline {
-            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             try Task.checkCancellation()
             let reply: TokenReply = try await postForm("https://github.com/login/oauth/access_token", [
                 "client_id": clientId,
@@ -129,12 +129,16 @@ enum GitHubAPI {
             ])
             if let token = reply.access_token { return token }
             switch reply.error {
-            case "authorization_pending": continue
-            case "slow_down": interval += 5
+            case "authorization_pending":
+                await progress("Still waiting. Approve the code on GitHub, then come back here.")
+            case "slow_down":
+                interval += 5
+                await progress("GitHub asked us to slow down. Still waiting for approval.")
             case "access_denied": throw BackendError("You said no on GitHub. Try again when you are ready.")
             case "expired_token": throw BackendError("The code expired. Start sign-in again.")
             default: throw BackendError(reply.error_description ?? "Sign-in failed. Try again.")
             }
+            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
         throw BackendError("The code expired. Start sign-in again.")
     }

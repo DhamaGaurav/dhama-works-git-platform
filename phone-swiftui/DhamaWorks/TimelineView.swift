@@ -40,13 +40,8 @@ struct TimelineView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Pal.ground.ignoresSafeArea())
-        .navigationTitle(name.isEmpty ? "Loading…" : name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Remove", role: .destructive) { confirmRemove = true }
-            }
-        }
+        .safeAreaInset(edge: .top) { topBar }
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Remove this repo?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 RepoStore.remove(id)
@@ -58,6 +53,23 @@ struct TimelineView: View {
         }
         .task(id: id) { await load() }
         .refreshable { await load() }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            BackCircle { dismiss() }
+            Text(name.isEmpty ? "Loading…" : name)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Pal.muted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+            Button("Remove") { confirmRemove = true }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Pal.crit)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .background(Pal.ground)
     }
 
     private var timeline: some View {

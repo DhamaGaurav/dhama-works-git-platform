@@ -40,10 +40,10 @@ struct ReposView: View {
             signedIn = RepoStore.githubToken != nil
             Task { await load() }
         }
-        .sheet(isPresented: $showAdd) {
+        .fullScreenCover(isPresented: $showAdd) {
             AddRepoView { Task { await load() } }
         }
-        .sheet(isPresented: $showLogin) {
+        .fullScreenCover(isPresented: $showLogin) {
             LoginView {
                 signedIn = true
                 Task { await load() }
