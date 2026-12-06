@@ -312,26 +312,21 @@ struct TimelineView: View {
         let pill: (text: String, ink: Color, bg: Color) = branch.merged
             ? ("Merged", Pal.accent, Pal.accent.opacity(0.14))
             : ("Open", Pal.good, Pal.good.opacity(0.14))
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 4) {
+            // The full branch name, on up to two lines.
+            Text(branch.name)
+                .font(Type.mono(12, .semibold))
+                .foregroundStyle(Pal.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
-                Text(branch.name)
-                    .font(Type.mono(12, .semibold))
-                    .foregroundStyle(Pal.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
                 Text(pill.text)
                     .font(Type.text(9, .bold))
                     .foregroundStyle(pill.ink)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(pill.bg, in: Capsule())
-            }
-            Text("\(branch.merged ? "Merged" : "Open") · \(branch.age)")
-                .font(Type.text(11))
-                .foregroundStyle(Pal.muted)
-                .lineLimit(1)
-            if !card.author.isEmpty {
-                Text(card.author)
+                Text(card.author.isEmpty ? branch.age : "\(branch.age) · \(card.author)")
                     .font(Type.text(11))
                     .foregroundStyle(Pal.muted)
                     .lineLimit(1)
