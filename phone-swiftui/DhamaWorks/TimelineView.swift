@@ -210,19 +210,33 @@ struct TimelineView: View {
     private func placements(_ data: RepoTimeline, cardLeft: CGFloat, offset: CGFloat, winH: CGFloat) -> [CardPlace] {
         let h = Self.cardHeight
         let rowH = CGFloat(GraphGeometry.rowHeight)
-        // A branch gets a card once its tip is far enough into the window for the whole card to fit,
-        // so cards come up as you scroll and never pile up at the edges.
-        let fitTop = h / 2 + Self.inset, fitBottom = winH - h / 2 - Self.inset
+        // Up to three branches whose tips are in view get cards. The cards are then spread by CardLayout
+        // (they spring apart and are pulled back toward their tips), so as you scroll, new tips bring
+        // their cards in and the rest are re-spaced.
         let items = data.branches
             .filter { !$0.isDefault }
             .sorted { $0.tipRow < $1.tipRow }
             .filter { b in
                 let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
-                return y >= fitTop && y <= fitBottom
+                return y > -rowH && y < winH + rowH
             }
+            .prefix(3)
         let nodeYs = items.map { CGFloat(GraphGeometry.y($0.tipRow)) - offset }
-        let tops = CardLayout.tops(targets: nodeYs.map { Double($0 - h / 2) }, heights: items.map { _ in Double(h) })
         let lo = Self.inset, hi = winH - h - Self.inset
+        let gap = CGFloat(12)
+        // CardLayout springs the cards apart and pulls them toward their tips. Its result is then kept
+        // inside the window without losing the spacing: push up from the bottom, then down from the top.
+        var tops = CardLayout.tops(targets: nodeYs.map { Double($0 - h / 2) }, heights: items.map { _ in Double(h) }, gap: Double(gap)).map { CGFloat($0) }
+        if !tops.isEmpty {
+            tops[tops.count - 1] = min(tops[tops.count - 1], hi)
+            for i in stride(from: tops.count - 2, through: 0, by: -1) {
+                tops[i] = min(tops[i], tops[i + 1] - h - gap)
+            }
+            tops[0] = max(tops[0], lo)
+            for i in 1..<max(1, tops.count) {
+                tops[i] = max(tops[i], tops[i - 1] + h + gap)
+            }
+        }
         var out: [CardPlace] = []
         for (i, branch) in items.enumerated() {
             let ny = nodeYs[i]
@@ -231,7 +245,7 @@ struct TimelineView: View {
             out.append(CardPlace(
                 branch: branch,
                 author: author,
-                top: min(max(CGFloat(tops[i]), lo), hi),
+                top: tops[i],
                 nodeX: CGFloat(GraphGeometry.x(lane)),
                 nodeY: ny
             ))
