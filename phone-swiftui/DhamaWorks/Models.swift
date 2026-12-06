@@ -40,6 +40,8 @@ struct BranchInfo: Identifiable, Hashable {
 struct Link: Equatable {
     var row: Int
     var lane: Int
+    // The lane the line runs down between its two ends (web edge.via).
+    var via: Int
 }
 typealias GraphLink = Link
 
@@ -53,6 +55,10 @@ struct Commit: Identifiable, Hashable {
     var lane: Int
     var links: [GraphLink]
     var isDefaultBranch: Bool = false
+    // A branch points at this commit (drawn as a larger dot).
+    var isTip: Bool = false
+    // Index into the branch palette (0 = default branch), worked out per repo in buildCommits.
+    var colorIndex: Int = 0
 
     static func == (a: Commit, b: Commit) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }

@@ -49,8 +49,9 @@ enum Pal {
 }
 
 // Branch colours. Lane 0 is the default branch; other branches hash to one of nine colours.
-private let branchLightHex: [UInt32] = [0x2F6FD9, 0xB3389F, 0xE0532F, 0x219AB0, 0xC38611, 0x2F8F5B, 0x3C6FD1, 0x8E5B2E, 0x7F9A1E, 0xC2416B]
-private let branchDarkHex: [UInt32] = [0x78A9F4, 0xDB78C9, 0xF08A58, 0x52D9C8, 0xE0C85A, 0x6BCB94, 0x7FA6F0, 0xC99467, 0xB6CC5A, 0xEE7FA0]
+// Same as the web app's --lane0 ... --lane9.
+private let branchLightHex: [UInt32] = [0x2F6FD9, 0xB3389F, 0xE0532F, 0x219AB0, 0xC38611, 0x4B6584, 0x7B1FA2, 0x8E5B2E, 0x7F9A1E, 0xC2416B]
+private let branchDarkHex: [UInt32] = [0x78A9F4, 0xDB78C9, 0xF08A58, 0x52D9C8, 0xE0C85A, 0xC5B4E3, 0xA56BE0, 0xC99467, 0xB6CC5A, 0xEE7FA0]
 
 func branchColor(_ index: Int) -> Color {
     dyn(branchLightHex[index % branchLightHex.count], branchDarkHex[index % branchDarkHex.count])

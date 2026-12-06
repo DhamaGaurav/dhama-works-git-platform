@@ -243,13 +243,13 @@ struct MiniGraph: View {
                     var path = Path()
                     path.move(to: p(c.lane, row))
                     path.addLine(to: p(link.lane, link.row))
-                    ctx.stroke(path, with: .color(branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)), lineWidth: 1.5)
+                    ctx.stroke(path, with: .color(branchUIColor(c.colorIndex, dark: dark)), lineWidth: 1.5)
                 }
             }
             for (row, c) in commits.prefix(7).enumerated() {
                 let center = p(c.lane, row)
                 let dot = Path(ellipseIn: CGRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5))
-                ctx.fill(dot, with: .color(branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)))
+                ctx.fill(dot, with: .color(branchUIColor(c.colorIndex, dark: dark)))
             }
         }
         .frame(width: 64, height: 56)

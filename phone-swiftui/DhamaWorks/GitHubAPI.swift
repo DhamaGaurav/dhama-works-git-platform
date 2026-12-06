@@ -110,28 +110,15 @@ enum GitHubAPI {
 
     // Commits, branches (with the row of each tip) and 14 days of commit counts, for one repo.
     static func repoTimeline(owner: String, repo: String, defaultBranch: String, token: String?) async throws -> RepoTimeline {
-        let base = "/repos/\(owner)/\(repo)"
-        let commits = try await json([GhCommit].self, "\(base)/commits?sha=\(enc(defaultBranch))&per_page=60", token: token)
-        let branches = try await json([GhBranch].self, "\(base)/branches?per_page=100", token: token)
+        let h = try await history(owner: owner, repo: repo, defaultBranch: defaultBranch, token: token)
+        let raw = h.raw
+        let graph = buildCommits(raw, heads: h.heads, defaultBranch: defaultBranch)
 
         var rowOf: [String: Int] = [:]
-        for (i, c) in commits.enumerated() where rowOf[c.sha] == nil { rowOf[c.sha] = i }
-        let raw = commits.map { c in
-            RawCommit(
-                sha: c.sha,
-                title: c.commit.message.components(separatedBy: "\n").first.flatMap { $0.isEmpty ? nil : $0 } ?? "(no message)",
-                author: c.author?.login ?? c.commit.author?.name ?? "unknown",
-                date: parseISO(c.commit.author?.date),
-                parents: c.parents.map { $0.sha }
-            )
-        }
-        var heads: [String: String] = [:]
-        for b in branches { heads[b.commit.sha] = b.name }
-        let graph = buildCommits(raw, heads: heads, defaultBranch: defaultBranch)
-
+        for (i, c) in raw.enumerated() where rowOf[c.sha] == nil { rowOf[c.sha] = i }
         var infos: [BranchInfo] = []
-        for b in branches {
-            guard let row = rowOf[b.commit.sha] else { continue }   // tip older than the 60 commits shown
+        for b in h.branches {
+            guard let row = rowOf[b.commit.sha] else { continue }   // tip older than the commits shown
             let date = raw[row].date
             let isDefault = b.name == defaultBranch
             let merged = isDefault ? false : await isMerged(owner: owner, repo: repo, base: defaultBranch, head: b.name, token: token)
@@ -145,15 +132,95 @@ enum GitHubAPI {
         }
         infos.sort { $0.tipRow < $1.tipRow }
 
-        // Commits per day for the last 14 days, oldest first.
+        // Commits per day on the default branch for the last 14 days, oldest first.
         var perDay = [Int](repeating: 0, count: 14)
         let now = Date()
-        for c in raw {
+        for c in h.mainRaw {
             guard let d = c.date else { continue }
             let days = Int(now.timeIntervalSince(d) / 86_400)
             if days >= 0 && days < 14 { perDay[13 - days] += 1 }
         }
         return RepoTimeline(commits: graph, branches: infos, sparkline: perDay)
+    }
+
+    // The default branch's last 60 commits plus the unmerged commits of the other branches, newest
+    // first with every child above its parents, as the web app shows them. Without the branches'
+    // own commits every line would be the default branch's.
+    private static let maxSideBranches = 20
+    private static let sideBranchDepth = 30
+
+    private static func history(owner: String, repo: String, defaultBranch: String, token: String?) async throws
+        -> (raw: [RawCommit], mainRaw: [RawCommit], heads: [String: String], branches: [GhBranch]) {
+        let base = "/repos/\(owner)/\(repo)"
+        let commits = try await json([GhCommit].self, "\(base)/commits?sha=\(enc(defaultBranch))&per_page=60", token: token)
+        let branches = try await json([GhBranch].self, "\(base)/branches?per_page=100", token: token)
+
+        // Branch tips; where two branches share a tip, the default branch's name wins (as on the web).
+        var heads: [String: String] = [:]
+        for b in branches where heads[b.commit.sha] == nil || b.name == defaultBranch { heads[b.commit.sha] = b.name }
+
+        let mainRaw = commits.map(raw)
+        var known = Set(mainRaw.map(\.sha))
+        let oldest = mainRaw.compactMap(\.date).min()
+
+        // Branches whose tips are not already in the list: fetch their recent commits, keeping those
+        // above the point where they leave the default branch's history.
+        let side = branches.filter { $0.name != defaultBranch && !known.contains($0.commit.sha) }.prefix(maxSideBranches)
+        let fetched: [[GhCommit]] = await withTaskGroup(of: (Int, [GhCommit]).self) { group in
+            for (i, b) in side.enumerated() {
+                group.addTask {
+                    let list = (try? await json([GhCommit].self, "\(base)/commits?sha=\(enc(b.name))&per_page=\(sideBranchDepth)", token: token)) ?? []
+                    return (i, list)
+                }
+            }
+            var out = [[GhCommit]](repeating: [], count: side.count)
+            for await (i, list) in group { out[i] = list }
+            return out
+        }
+        var extra: [RawCommit] = []
+        for list in fetched {
+            for c in list {
+                if known.contains(c.sha) { break }          // reached shared history
+                let r = raw(c)
+                if let d = r.date, let oldest, d < oldest { break }   // older than the window shown
+                known.insert(c.sha)
+                extra.append(r)
+            }
+        }
+        return (topoOrder(mainRaw + extra), mainRaw, heads, branches)
+    }
+
+    private static func raw(_ c: GhCommit) -> RawCommit {
+        RawCommit(
+            sha: c.sha,
+            title: c.commit.message.components(separatedBy: "\n").first.flatMap { $0.isEmpty ? nil : $0 } ?? "(no message)",
+            author: c.author?.login ?? c.commit.author?.name ?? "unknown",
+            date: parseISO(c.commit.author?.date),
+            parents: c.parents.map { $0.sha }
+        )
+    }
+
+    // Newest first, but never a parent above one of its children.
+    private static func topoOrder(_ list: [RawCommit]) -> [RawCommit] {
+        let sorted = list.enumerated().sorted { a, b in
+            let da = a.element.date ?? .distantPast, db = b.element.date ?? .distantPast
+            return da != db ? da > db : a.offset < b.offset
+        }.map(\.element)
+        let shas = Set(sorted.map(\.sha))
+        var childCount: [String: Int] = [:]
+        for c in sorted { for p in Set(c.parents) where shas.contains(p) { childCount[p, default: 0] += 1 } }
+        var done = Set<String>()
+        var out: [RawCommit] = []
+        out.reserveCapacity(sorted.count)
+        while out.count < sorted.count {
+            // The newest commit whose children are all placed (fall back to the newest left, for safety).
+            let next = sorted.first { !done.contains($0.sha) && childCount[$0.sha, default: 0] == 0 }
+                ?? sorted.first { !done.contains($0.sha) }!
+            done.insert(next.sha)
+            out.append(next)
+            for p in Set(next.parents) where shas.contains(p) { childCount[p, default: 0] -= 1 }
+        }
+        return out
     }
 
     // A branch is merged when its tip is already part of the default branch: GitHub's compare reports
@@ -166,21 +233,8 @@ enum GitHubAPI {
     }
 
     static func timeline(owner: String, repo: String, defaultBranch: String, token: String?) async throws -> [Commit] {
-        let base = "/repos/\(owner)/\(repo)"
-        let commits = try await json([GhCommit].self, "\(base)/commits?sha=\(enc(defaultBranch))&per_page=60", token: token)
-        let branches = try await json([GhBranch].self, "\(base)/branches?per_page=100", token: token)
-        var heads: [String: String] = [:]
-        for b in branches { heads[b.commit.sha] = b.name }
-        let raw = commits.map { c in
-            RawCommit(
-                sha: c.sha,
-                title: c.commit.message.components(separatedBy: "\n").first.flatMap { $0.isEmpty ? nil : $0 } ?? "(no message)",
-                author: c.author?.login ?? c.commit.author?.name ?? "unknown",
-                date: parseISO(c.commit.author?.date),
-                parents: c.parents.map { $0.sha }
-            )
-        }
-        return buildCommits(raw, heads: heads, defaultBranch: defaultBranch)
+        let h = try await history(owner: owner, repo: repo, defaultBranch: defaultBranch, token: token)
+        return buildCommits(h.raw, heads: h.heads, defaultBranch: defaultBranch)
     }
 
     // MARK: Sign-in (GitHub device flow)

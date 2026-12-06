@@ -102,7 +102,7 @@ struct BranchDetailView: View {
             HStack(alignment: .top, spacing: 12) {
                 Text(commit.sha)
                     .font(Type.mono(12, .semibold))
-                    .foregroundStyle(branchColor(branchColorIndex(name: commit.branch, isDefault: commit.isDefaultBranch)))
+                    .foregroundStyle(branchColor(commit.colorIndex))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(commit.title)
                         .font(Type.text(14, .semibold))

@@ -160,7 +160,7 @@ struct TimelineView: View {
             var inner = screen
             inner.clip(to: window)
             drawGraph(&inner, commits: commits, offset: off, yRange: 0...winH)
-            drawConnectors(&inner, cards: cards, cardLeft: cardLeft)
+            drawConnectors(&inner, cards: cards, cardLeft: cardLeft, commits: commits)
 
             screen.stroke(window, with: .color(Pal.windowLine), lineWidth: 1)
         }
@@ -302,34 +302,44 @@ struct TimelineView: View {
         // (A link can run from a row far above to one far below, so only drawing the rows in view loses it.)
         for row in 0..<commits.count {
             let c = commits[row]
-            let color = branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)
+            let color = branchUIColor(c.colorIndex, dark: dark)
             for link in c.links {
                 let fx = CGFloat(GraphGeometry.x(c.lane))
                 let fy = CGFloat(GraphGeometry.y(row)) - offset
+                let vx = CGFloat(GraphGeometry.x(link.via))
                 let tx = CGFloat(GraphGeometry.x(link.lane))
                 let ty = CGFloat(GraphGeometry.y(link.row)) - offset
                 if max(fy, ty) < yRange.lowerBound - rowH || min(fy, ty) > yRange.upperBound + rowH { continue }
+                // Web edgePath: straight down the `via` lane, with a short S-bend at whichever end
+                // sits in a different lane.
+                let b = CGFloat(GraphGeometry.bend(dy: Double(ty - fy)))
                 var path = Path()
                 path.move(to: CGPoint(x: fx, y: fy))
-                let seg = GraphGeometry.segment(from: (Double(fx), Double(fy)), to: (Double(tx), Double(ty)))
-                if seg.isStraight {
+                if fx == vx {
+                    path.addLine(to: CGPoint(x: vx, y: fy + b))
+                } else {
+                    path.addCurve(to: CGPoint(x: vx, y: fy + b),
+                                  control1: CGPoint(x: fx, y: fy + b / 2),
+                                  control2: CGPoint(x: vx, y: fy + b / 2))
+                }
+                path.addLine(to: CGPoint(x: vx, y: ty - b))
+                if vx == tx {
                     path.addLine(to: CGPoint(x: tx, y: ty))
                 } else {
-                    let bend = CGFloat(seg.bend)
                     path.addCurve(to: CGPoint(x: tx, y: ty),
-                                  control1: CGPoint(x: fx, y: fy + bend),
-                                  control2: CGPoint(x: tx, y: ty - bend))
+                                  control1: CGPoint(x: vx, y: ty - b / 2),
+                                  control2: CGPoint(x: tx, y: ty - b / 2))
                 }
                 ctx.stroke(path, with: .color(color), lineWidth: 2)
             }
         }
         for row in first...last {
             let c = commits[row]
-            let isTip = row == 0
+            let isTip = row == 0 || c.isTip
             let r = CGFloat(isTip ? GraphGeometry.tipRadius : GraphGeometry.nodeRadius)
             let cx = CGFloat(GraphGeometry.x(c.lane))
             let cy = CGFloat(GraphGeometry.y(row)) - offset
-            let color = branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)
+            let color = branchUIColor(c.colorIndex, dark: dark)
             let node = Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
             ctx.fill(node, with: .color(color))
             if isTip {
@@ -340,9 +350,14 @@ struct TimelineView: View {
     }
 
     // Elbow line from each card's branch tip to the card's left edge.
-    private func drawConnectors(_ ctx: inout GraphicsContext, cards: [CardPlace], cardLeft: CGFloat) {
+    private func drawConnectors(_ ctx: inout GraphicsContext, cards: [CardPlace], cardLeft: CGFloat, commits: [Commit]) {
         for card in cards {
-            let color = branchUIColor(branchColorIndex(name: card.branch.name, isDefault: false), dark: scheme == .dark)
+            // Same colour as the branch's tip dot (buildCommits picks it per repo).
+            let tipRow = card.branch.tipRow
+            let index = commits.indices.contains(tipRow) && commits[tipRow].branch == card.branch.name
+                ? commits[tipRow].colorIndex
+                : branchColorIndex(name: card.branch.name, isDefault: false)
+            let color = branchUIColor(index, dark: scheme == .dark)
             let cy = card.top + Self.cardHeight / 2
             let startX = card.nodeX + 8
             let elbowX = min(cardLeft - 10, startX + 10)

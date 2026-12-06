@@ -3,16 +3,19 @@ import Foundation
 // Pure logic for the timeline: colour hashing, lane geometry and card placement.
 // No UI imports, so it can be unit tested (see GraphLogicTests).
 
-// Stable colour index per branch name (FNV-1a). The default branch is always index 0.
+// The web app's nameHash: h = h × 31 + UTF-16 code unit, kept to 32 bits.
+func branchNameHash(_ name: String) -> UInt32 {
+    var h: UInt32 = 0
+    for unit in name.utf16 { h = h &* 31 &+ UInt32(unit) }
+    return h
+}
+
+// Stable colour index per branch name. The default branch is always index 0.
 // Other branches are 1...9, so a branch keeps its colour between launches.
+// (Commits carry a per-repo colorIndex from buildCommits, which also keeps two branches from sharing one.)
 func branchColorIndex(name: String, isDefault: Bool) -> Int {
     if isDefault { return 0 }
-    var hash: UInt32 = 2166136261
-    for byte in name.utf8 {
-        hash ^= UInt32(byte)
-        hash = hash &* 16777619
-    }
-    return Int(hash % 9) + 1
+    return Int(branchNameHash(name) % 9) + 1
 }
 
 // Web app geometry: lane x = 17 + 20 × lane, node radius 4.5 (tip 6), S-bend height min(26, dy × 0.4).
@@ -28,12 +31,8 @@ enum GraphGeometry {
 
     static func width(maxLane: Int) -> Double { x(maxLane) + 17 }
 
-    // A straight line when the lane stays, otherwise one cubic S-bend.
-    static func segment(from: (x: Double, y: Double), to: (x: Double, y: Double)) -> (isStraight: Bool, bend: Double) {
-        if from.x == to.x { return (true, 0) }
-        let dy = to.y - from.y
-        return (false, min(bendMax, dy * 0.4))
-    }
+    // Height of the S-bend at each end of a line (web edgePath).
+    static func bend(dy: Double) -> Double { min(bendMax, dy * 0.4) }
 }
 
 // Places floating branch cards beside their nodes without overlap.
