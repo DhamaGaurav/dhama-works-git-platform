@@ -79,9 +79,10 @@ struct TimelineView: View {
     // A blurred, tinted band that fades out toward the window. Branches under it look hazy.
     @ViewBuilder
     static func haze(from edge: VerticalEdge) -> some View {
-        let fade: [Color] = edge == .top ? [.black, .black.opacity(0.25)] : [.black.opacity(0.25), .black]
+        let fade: [Color] = edge == .top ? [.black, .black.opacity(0.5)] : [.black.opacity(0.5), .black]
         ZStack {
-            Rectangle().fill(.regularMaterial)
+            Rectangle().fill(.thickMaterial)
+            Pal.haze
             Pal.haze
         }
         .mask(LinearGradient(colors: fade, startPoint: .top, endPoint: .bottom))
