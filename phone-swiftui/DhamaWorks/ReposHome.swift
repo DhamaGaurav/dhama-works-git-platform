@@ -297,7 +297,7 @@ struct TabBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            tab("Repos", "square.stack", .repos) { EmptyView() }
+            tab("Repos", "square.stack", .repos) { ReposHomeView() }
             tab("People", "person.2", .people) { PeopleView() }
             tab("Settings", "gearshape", .settings) { SettingsView() }
         }
