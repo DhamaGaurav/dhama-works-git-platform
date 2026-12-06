@@ -12,6 +12,9 @@ final class AppState: ObservableObject {
     @Published private(set) var remoteError: String?
     @Published private(set) var timelines: [String: RepoTimeline] = [:]
     @Published private(set) var timelineErrors: [String: String] = [:]
+    @Published private(set) var loadingMore: Set<String> = []
+    @Published private(set) var moreErrors: [String: String] = [:]
+    private var histories: [String: GitHubAPI.RepoHistory] = [:]
 
     private static let trackedKey = "dw_tracked_repos"
     private var trackedList: [TrackedRepo]
@@ -64,6 +67,34 @@ final class AppState: ObservableObject {
         return timelineErrors["\(r.owner)/\(r.name)"]
     }
 
+    func isLoadingMore(forRepo id: String) -> Bool {
+        guard let r = repo(id: id) else { return false }
+        return loadingMore.contains("\(r.owner)/\(r.name)")
+    }
+
+    func moreError(forRepo id: String) -> String? {
+        guard let r = repo(id: id) else { return nil }
+        return moreErrors["\(r.owner)/\(r.name)"]
+    }
+
+    // Adds the next standard page of commits to a repo's timeline (the "Fetch more" button).
+    func loadMore(forRepo id: String) async {
+        guard let r = repo(id: id), let token = githubToken else { return }
+        let key = "\(r.owner)/\(r.name)"
+        guard let history = histories[key], history.hasMore, !loadingMore.contains(key) else { return }
+        loadingMore.insert(key)
+        moreErrors[key] = nil
+        defer { loadingMore.remove(key) }
+        do {
+            var next = try await GitHubAPI.nextHistory(history, token: token)
+            let tl = await GitHubAPI.timeline(&next, token: token)
+            histories[key] = next
+            timelines[key] = tl
+        } catch {
+            moreErrors[key] = messageOf(error)
+        }
+    }
+
     // MARK: Repos the user can pick
 
     // Loads the list of repos from GitHub. Called when the Add sheet opens.
@@ -114,7 +145,9 @@ final class AppState: ObservableObject {
         let id = "\(t.owner)/\(t.name)"
         do {
             let s = try await GitHubAPI.summary(owner: t.owner, repo: t.name, token: token)
-            let tl = try await GitHubAPI.repoTimeline(owner: t.owner, repo: t.name, defaultBranch: s.defaultBranch, token: token)
+            var history = try await GitHubAPI.firstHistory(owner: t.owner, repo: t.name, defaultBranch: s.defaultBranch, token: token)
+            let tl = await GitHubAPI.timeline(&history, token: token)
+            histories[id] = history
             timelines[id] = tl
             timelineErrors[id] = nil
             let repo = Repo(

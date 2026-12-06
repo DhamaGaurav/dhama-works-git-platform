@@ -186,6 +186,12 @@ struct TimelineView: View {
             }
         }
         .frame(width: width, height: height, alignment: .topLeading)
+        .overlay(alignment: .bottom) {
+            // At the bottom of the chart: offer the next standard page of commits.
+            if data.hasMore && off >= maxScroll(contentH: contentH, winH: height) - 1 {
+                fetchMore()
+            }
+        }
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 4)
@@ -200,6 +206,29 @@ struct TimelineView: View {
                 selectNearest(value.location, commits: commits, offset: off)
             }
         )
+    }
+
+    private func fetchMore() -> some View {
+        VStack(spacing: 8) {
+            if let message = app.moreError(forRepo: repoID) {
+                Text(message)
+                    .font(Type.text(12))
+                    .foregroundStyle(Pal.warn)
+                    .multilineTextAlignment(.center)
+            }
+            if app.isLoadingMore(forRepo: repoID) {
+                Text("Loading more commits…")
+                    .font(Type.text(13))
+                    .foregroundStyle(Pal.muted)
+            } else {
+                PillButton(title: "Fetch more") {
+                    Task { await app.loadMore(forRepo: repoID) }
+                }
+            }
+        }
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+        .background(Pal.card.opacity(0.92))
     }
 
     private func maxScroll(contentH: CGFloat, winH: CGFloat) -> CGFloat {

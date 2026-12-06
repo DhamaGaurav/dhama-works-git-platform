@@ -123,6 +123,7 @@ struct RepoTimeline {
     var commits: [Commit]
     var branches: [BranchInfo]
     var sparkline: [Int]
+    var hasMore = false     // more commits can be fetched with "Fetch more"
 }
 
 struct RepoCardState: Identifiable {
