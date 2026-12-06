@@ -451,7 +451,7 @@ struct TimelineView: View {
             .makeIterator()
         for i in slots.indices where slots[i] == nil {
             if let b = nearby.next() {
-                slots[i] = BranchInfo(name: b.name, isDefault: false, merged: b.merged, tipRow: row, age: b.age)
+                slots[i] = BranchInfo(name: b.name, isDefault: false, merged: b.merged, tipRow: b.tipRow, age: b.age)
             }
         }
         slots[nextSlot] = BranchInfo(name: own.name, isDefault: false, merged: own.merged, tipRow: row, age: own.age)
