@@ -6,9 +6,9 @@ struct BranchRoute: Hashable {
     let branch: String
 }
 
-// Timeline: the real lane graph in a window, with floating cards for the latest branches. Each card
-// sits beside its branch tip and is joined to it by an elbow line. The graph scrolls inside the
-// window; the cards and lines stay inside it.
+// Timeline: the real lane graph, with floating cards for the latest branches. The graph is drawn
+// across the whole screen. Inside the white window it scrolls and the cards and elbow lines sit
+// beside their branch tips; above and below the window the same graph shows through the haze bands.
 struct TimelineView: View {
     let repoID: String
     @EnvironmentObject private var app: AppState
@@ -17,46 +17,56 @@ struct TimelineView: View {
     @State private var dragStart: CGFloat?
     @State private var selected: Commit?
 
-    static let titleHeight: CGFloat = 130
-    static let windowHeight: CGFloat = 560
+    static let titleHeight: CGFloat = 130     // title row above the window
+    static let bottomReserve: CGFloat = 110   // room for the tab bar and its haze below the window
     static let cardHeight: CGFloat = 76
     static let inset: CGFloat = 8
+    static let corner: CGFloat = 20
 
     var body: some View {
         let repo = app.repo(id: repoID)
         let data = app.timeline(forRepo: repoID)
         GeometryReader { geo in
-            VStack(spacing: 0) {
-                titleArea(data: data)
-                    .frame(height: Self.titleHeight)
-                    .background {
-                        // Top haze: the blurred band above the window (design: top 0–130).
-                        Rectangle().fill(.ultraThinMaterial).overlay(Pal.haze)
-                    }
-
-                Group {
-                    if let data {
-                        window(data, width: geo.size.width - 2 * Self.inset)
-                    } else {
-                        windowMessage(app.timelineError(forRepo: repoID) ?? "Loading commits…")
-                    }
+            let winW = geo.size.width - 2 * Self.inset
+            let winH = max(300, geo.size.height - Self.titleHeight - Self.bottomReserve)
+            ZStack(alignment: .topLeading) {
+                if let data {
+                    scene(data, size: geo.size, winW: winW, winH: winH)
                 }
-                .padding(.horizontal, Self.inset)
 
-                Spacer(minLength: 0)
-            }
-            .overlay(alignment: .bottom) {
-                // Bottom haze under the tab bar (design: bottom 690–844).
-                ZStack(alignment: .bottom) {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .overlay(Pal.haze)
-                        .frame(height: 130)
-                    TabBar(current: .repos)
+                VStack(spacing: 0) {
+                    titleArea(data: data)
+                        .frame(height: Self.titleHeight)
+                        .background {
+                            // Top haze: the blurred band above the window (design: top 0–130).
+                            Rectangle().fill(.ultraThinMaterial).overlay(Pal.haze)
+                        }
+
+                    Group {
+                        if let data {
+                            windowCards(data, width: winW, height: winH)
+                        } else {
+                            windowMessage(app.timelineError(forRepo: repoID) ?? "Loading commits…", height: winH)
+                        }
+                    }
+                    .padding(.horizontal, Self.inset)
+
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .bottom)
-                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .bottom) {
+                    // Bottom haze under the tab bar (design: bottom 690–844).
+                    ZStack(alignment: .bottom) {
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .overlay(Pal.haze)
+                            .frame(height: Self.bottomReserve + 40)
+                        TabBar(current: .repos)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .background(Pal.ground.ignoresSafeArea())
         .navigationTitle(repo.map { "\($0.owner)/\($0.name)" } ?? "Timeline")
@@ -97,37 +107,76 @@ struct TimelineView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func windowMessage(_ text: String) -> some View {
-        Text(text)
-            .font(Type.text(14))
-            .foregroundStyle(Pal.muted)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(24)
-            .frame(height: Self.windowHeight)
-            .background(Pal.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.windowLine, lineWidth: 1))
+    private func windowMessage(_ text: String, height: CGFloat) -> some View {
+        VStack(spacing: 16) {
+            Text(text)
+                .font(Type.text(14))
+                .foregroundStyle(Pal.muted)
+                .multilineTextAlignment(.center)
+            // A failed load can be retried without leaving the screen.
+            PillButton(title: "Try again") {
+                Task { await app.loadTimelineIfNeeded(forRepo: repoID) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+        .frame(height: height)
+            .background(Pal.card, in: RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Self.corner, style: .continuous).stroke(Pal.windowLine, lineWidth: 1))
     }
 
-    private func window(_ data: RepoTimeline, width: CGFloat) -> some View {
-        let commits = data.commits
-        let rowH = CGFloat(GraphGeometry.rowHeight)
-        let maxLane = commits.map(\.lane).max() ?? 0
+    // MARK: Layout helpers
+
+    private func cardLeftX(_ data: RepoTimeline) -> CGFloat {
+        let maxLane = data.commits.map(\.lane).max() ?? 0
         // Cards sit in a fixed column at x 200 (or right of the graph, if it is wider).
-        let cardLeft = max(200, CGFloat(GraphGeometry.width(maxLane: maxLane)) + 18)
-        let contentH = rowH * CGFloat(commits.count)
-        let off = min(max(scroll, 0), max(0, contentH - Self.windowHeight))
-        let cards = placements(data, cardLeft: cardLeft, offset: off)
+        return max(200, CGFloat(GraphGeometry.width(maxLane: maxLane)) + 18)
+    }
+
+    private func clampedOffset(_ data: RepoTimeline, winH: CGFloat) -> CGFloat {
+        let contentH = CGFloat(GraphGeometry.rowHeight) * CGFloat(data.commits.count)
+        return min(max(scroll, 0), max(0, contentH - winH))
+    }
+
+    // MARK: Drawing
+
+    // One canvas for the whole screen. The graph is drawn everywhere first, then the white window is
+    // laid over the middle and the graph and connectors are drawn again, clipped to the window.
+    private func scene(_ data: RepoTimeline, size: CGSize, winW: CGFloat, winH: CGFloat) -> some View {
+        let commits = data.commits
+        let cardLeft = cardLeftX(data)
+        let off = clampedOffset(data, winH: winH)
+        let cards = placements(data, cardLeft: cardLeft, offset: off, winH: winH)
+        let originX = Self.inset
+        let originY = Self.titleHeight
+        return Canvas { ctx, _ in
+            var screen = ctx
+            screen.translateBy(x: originX, y: originY)
+            drawGraph(&screen, commits: commits, offset: off, yRange: -originY...(size.height - originY))
+
+            let window = Path(roundedRect: CGRect(x: 0, y: 0, width: winW, height: winH), cornerRadius: Self.corner)
+            screen.fill(window, with: .color(Pal.card))
+
+            var inner = screen
+            inner.clip(to: window)
+            drawGraph(&inner, commits: commits, offset: off, yRange: 0...winH)
+            drawConnectors(&inner, cards: cards, cardLeft: cardLeft)
+
+            screen.stroke(window, with: .color(Pal.windowLine), lineWidth: 1)
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+
+    // The branch cards and the gestures for scrolling and selecting, laid over the window.
+    private func windowCards(_ data: RepoTimeline, width: CGFloat, height: CGFloat) -> some View {
+        let commits = data.commits
+        let cardLeft = cardLeftX(data)
+        let contentH = CGFloat(GraphGeometry.rowHeight) * CGFloat(commits.count)
+        let off = clampedOffset(data, winH: height)
+        let cards = placements(data, cardLeft: cardLeft, offset: off, winH: height)
 
         return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Pal.card)
-
-            Canvas { ctx, _ in
-                drawGraph(&ctx, commits: commits, offset: off)
-                drawConnectors(&ctx, cards: cards, cardLeft: cardLeft)
-            }
-
             ForEach(cards) { card in
                 NavigationLink(value: BranchRoute(repoID: repoID, branch: card.branch.name)) {
                     branchCard(card, width: width - cardLeft - 10)
@@ -136,15 +185,13 @@ struct TimelineView: View {
                 .offset(x: cardLeft, y: card.top)
             }
         }
-        .frame(width: width, height: Self.windowHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Pal.windowLine, lineWidth: 1))
+        .frame(width: width, height: height, alignment: .topLeading)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { value in
                     if dragStart == nil { dragStart = scroll }
-                    scroll = min(max((dragStart ?? 0) - value.translation.height, 0), maxScroll(contentH: contentH))
+                    scroll = min(max((dragStart ?? 0) - value.translation.height, 0), maxScroll(contentH: contentH, winH: height))
                 }
                 .onEnded { _ in dragStart = nil }
         )
@@ -155,25 +202,30 @@ struct TimelineView: View {
         )
     }
 
-    private func maxScroll(contentH: CGFloat) -> CGFloat {
-        max(0, contentH - Self.windowHeight)
+    private func maxScroll(contentH: CGFloat, winH: CGFloat) -> CGFloat {
+        max(0, contentH - winH)
     }
 
     // The latest non-default branches (up to three), placed beside their tips inside the window.
-    private func placements(_ data: RepoTimeline, cardLeft: CGFloat, offset: CGFloat) -> [CardPlace] {
+    private func placements(_ data: RepoTimeline, cardLeft: CGFloat, offset: CGFloat, winH: CGFloat) -> [CardPlace] {
+        let h = Self.cardHeight
+        let rowH = CGFloat(GraphGeometry.rowHeight)
+        // A branch gets a card once its tip is far enough into the window for the whole card to fit,
+        // so cards come up as you scroll and never pile up at the edges.
+        let fitTop = h / 2 + Self.inset, fitBottom = winH - h / 2 - Self.inset
         let items = data.branches
             .filter { !$0.isDefault }
             .sorted { $0.tipRow < $1.tipRow }
-            .prefix(3)
-        let h = Self.cardHeight
-        let rowH = CGFloat(GraphGeometry.rowHeight)
+            .filter { b in
+                let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
+                return y >= fitTop && y <= fitBottom
+            }
         let nodeYs = items.map { CGFloat(GraphGeometry.y($0.tipRow)) - offset }
         let tops = CardLayout.tops(targets: nodeYs.map { Double($0 - h / 2) }, heights: items.map { _ in Double(h) })
-        let lo = Self.inset, hi = Self.windowHeight - h - Self.inset
+        let lo = Self.inset, hi = winH - h - Self.inset
         var out: [CardPlace] = []
         for (i, branch) in items.enumerated() {
             let ny = nodeYs[i]
-            guard ny > -rowH, ny < Self.windowHeight + rowH else { continue }
             let lane = data.commits.indices.contains(branch.tipRow) ? data.commits[branch.tipRow].lane : 0
             let author = data.commits.indices.contains(branch.tipRow) ? data.commits[branch.tipRow].author : ""
             out.append(CardPlace(
@@ -224,14 +276,17 @@ struct TimelineView: View {
         .card(radius: 16)
     }
 
-    // Lines and nodes, drawn at the scroll offset.
-    private func drawGraph(_ ctx: inout GraphicsContext, commits: [Commit], offset: CGFloat) {
+    // Lines and nodes. `offset` is the scroll position; `yRange` is the band of window y values to draw,
+    // so the same code draws the window's rows and the rows above and below it.
+    private func drawGraph(_ ctx: inout GraphicsContext, commits: [Commit], offset: CGFloat, yRange: ClosedRange<CGFloat>) {
         let dark = scheme == .dark
         let rowH = CGFloat(GraphGeometry.rowHeight)
-        let first = max(0, Int((offset - rowH) / rowH))
-        let last = min(commits.count - 1, Int((offset + Self.windowHeight + rowH) / rowH))
+        let first = max(0, Int((yRange.lowerBound + offset) / rowH) - 2)
+        let last = min(commits.count - 1, Int((yRange.upperBound + offset) / rowH) + 2)
         guard first <= last else { return }
-        for row in first...last {
+        // Lines: every link that crosses the drawn band, even when its start row is above or below it.
+        // (A link can run from a row far above to one far below, so only drawing the rows in view loses it.)
+        for row in 0..<commits.count {
             let c = commits[row]
             let color = branchUIColor(branchColorIndex(name: c.branch, isDefault: c.isDefaultBranch), dark: dark)
             for link in c.links {
@@ -239,6 +294,7 @@ struct TimelineView: View {
                 let fy = CGFloat(GraphGeometry.y(row)) - offset
                 let tx = CGFloat(GraphGeometry.x(link.lane))
                 let ty = CGFloat(GraphGeometry.y(link.row)) - offset
+                if max(fy, ty) < yRange.lowerBound - rowH || min(fy, ty) > yRange.upperBound + rowH { continue }
                 var path = Path()
                 path.move(to: CGPoint(x: fx, y: fy))
                 let seg = GraphGeometry.segment(from: (Double(fx), Double(fy)), to: (Double(tx), Double(ty)))
