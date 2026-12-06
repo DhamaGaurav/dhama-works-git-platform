@@ -13,7 +13,6 @@ struct TimelineView: View {
     let repoID: String
     @EnvironmentObject private var app: AppState
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.dismiss) private var dismiss
     @State private var scroll: CGFloat = 0
     @State private var dragStart: CGFloat?
     @State private var selected: Commit?
@@ -28,9 +27,10 @@ struct TimelineView: View {
         let data = app.timeline(forRepo: repoID)
         GeometryReader { geo in
             VStack(spacing: 0) {
-                titleArea(repo: repo, data: data)
+                titleArea(data: data)
                     .frame(height: Self.titleHeight)
                     .background {
+                        // Top haze: the blurred band above the window (design: top 0–130).
                         Rectangle().fill(.ultraThinMaterial).overlay(Pal.haze)
                     }
 
@@ -43,49 +43,58 @@ struct TimelineView: View {
                 }
                 .padding(.horizontal, Self.inset)
 
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.ultraThinMaterial)
-                    .overlay(Pal.haze)
+                Spacer(minLength: 0)
             }
-            .ignoresSafeArea(edges: [.top, .bottom])
+            .overlay(alignment: .bottom) {
+                // Bottom haze under the tab bar (design: bottom 690–844).
+                ZStack(alignment: .bottom) {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Pal.haze)
+                        .frame(height: 130)
+                    TabBar(current: .repos)
+                }
+                .frame(maxWidth: .infinity, alignment: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+            }
         }
         .background(Pal.ground.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle(repo.map { "\($0.owner)/\($0.name)" } ?? "Timeline")
+        .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: BranchRoute.self) { route in
             BranchDetailView(route: route)
         }
         .task { await app.loadTimelineIfNeeded(forRepo: repoID) }
     }
 
-    private func titleArea(repo: Repo?, data: RepoTimeline?) -> some View {
+    // Title row (design): "Timeline" on the left, the branch count as a chip on the right.
+    // The navigation bar above carries the repo name and the back button.
+    private func titleArea(data: RepoTimeline?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                BackCircle { dismiss() }
-                Text(repo.map { "\($0.owner)/\($0.name)" } ?? "")
+            HStack(alignment: .center) {
+                Text("Timeline")
+                    .font(Type.text(30, .heavy))
+                    .tracking(-0.9)
+                    .foregroundStyle(Pal.ink)
+                Spacer()
+                Text("\(data?.branches.count ?? 0) branches")
+                    .font(Type.text(12, .bold))
+                    .foregroundStyle(Pal.accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Pal.card, in: Capsule())
+                    .overlay(Capsule().stroke(Pal.line, lineWidth: 1))
+            }
+            if let selected {
+                Text("\(selected.sha) · \(selected.title)")
                     .font(Type.mono(12))
                     .foregroundStyle(Pal.muted)
                     .lineLimit(1)
-                Spacer()
             }
-            Text("Timeline")
-                .font(Type.text(30, .heavy))
-                .tracking(-0.9)
-                .foregroundStyle(Pal.ink)
-            Text(subline(repo: repo, data: data))
-                .font(Type.mono(12))
-                .foregroundStyle(Pal.muted)
-                .lineLimit(1)
         }
         .padding(.horizontal, Metrics.margin)
-        .padding(.top, 62)
+        .padding(.top, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func subline(repo: Repo?, data: RepoTimeline?) -> String {
-        if let selected { return "\(selected.sha) · \(selected.title)" }
-        let branches = data?.branches.count ?? 0
-        return "\(repo?.defaultBranch ?? "") · \(branches) branches"
     }
 
     private func windowMessage(_ text: String) -> some View {

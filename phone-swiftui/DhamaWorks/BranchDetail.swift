@@ -3,7 +3,6 @@ import SwiftUI
 // One branch: its commits (collapsed to the latest few), a stats card, the pull request, and a footer.
 struct BranchDetailView: View {
     let route: BranchRoute
-    @Environment(\.dismiss) private var dismiss
     @State private var showAll = false
 
     @EnvironmentObject private var app: AppState
@@ -46,18 +45,10 @@ struct BranchDetailView: View {
                 pullRequest
             }
             .padding(.horizontal, Metrics.margin)
-            .padding(.top, 62)
+            .padding(.top, 16)
             .padding(.bottom, 130)
         }
         .background(Pal.ground.ignoresSafeArea())
-        .overlay(alignment: .top) {
-            HStack(spacing: 10) {
-                BackCircle { dismiss() }
-                Spacer()
-            }
-            .padding(.horizontal, Metrics.margin)
-            .padding(.top, 8)
-        }
         .overlay(alignment: .bottom) {
             FooterCapsule {
                 Button("Compare") {}
@@ -67,7 +58,8 @@ struct BranchDetailView: View {
                 PillButton(title: "Open PR", enabled: branch?.merged == false) {}
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle(app.repo(id: route.repoID).map { "\($0.owner)/\($0.name)" } ?? "Branch")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var header: some View {

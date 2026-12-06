@@ -133,10 +133,12 @@ enum GitHubAPI {
         for b in branches {
             guard let row = rowOf[b.commit.sha] else { continue }   // tip older than the 60 commits shown
             let date = raw[row].date
+            let isDefault = b.name == defaultBranch
+            let merged = isDefault ? false : await isMerged(owner: owner, repo: repo, base: defaultBranch, head: b.name, token: token)
             infos.append(BranchInfo(
                 name: b.name,
-                isDefault: b.name == defaultBranch,
-                merged: false,
+                isDefault: isDefault,
+                merged: merged,
                 tipRow: row,
                 age: date.map { shortAge($0) } ?? ""
             ))
@@ -152,6 +154,15 @@ enum GitHubAPI {
             if days >= 0 && days < 14 { perDay[13 - days] += 1 }
         }
         return RepoTimeline(commits: graph, branches: infos, sparkline: perDay)
+    }
+
+    // A branch is merged when its tip is already part of the default branch: GitHub's compare reports
+    // "behind" (its commits are all in base) or "identical". Any failure counts as not merged.
+    private static func isMerged(owner: String, repo: String, base: String, head: String, token: String?) async -> Bool {
+        guard let c = try? await json(GhCompare.self, "/repos/\(owner)/\(repo)/compare/\(enc(base))...\(enc(head))", token: token) else {
+            return false
+        }
+        return c.status == "behind" || c.status == "identical"
     }
 
     static func timeline(owner: String, repo: String, defaultBranch: String, token: String?) async throws -> [Commit] {
@@ -293,6 +304,11 @@ private struct GhBranch: Decodable {
     let name: String
     let commit: Sha
     struct Sha: Decodable { let sha: String }
+}
+
+// /compare/{base}...{head}: "behind" or "identical" means head is already in base.
+private struct GhCompare: Decodable {
+    let status: String
 }
 
 private struct GhCommit: Decodable {
