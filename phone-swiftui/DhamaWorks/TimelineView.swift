@@ -188,12 +188,17 @@ struct TimelineView: View {
         let cards = placements(data, cardLeft: cardLeft, offset: off, winH: height)
 
         return ZStack(alignment: .topLeading) {
-            ForEach(cards) { card in
+            // Cards move one after another: each starts its spring a little after the one above it.
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
                 NavigationLink(value: BranchRoute(repoID: repoID, branch: card.branch.name)) {
                     branchCard(card, width: width - cardLeft - 10)
                 }
                 .buttonStyle(.plain)
                 .offset(x: cardLeft, y: card.top)
+                .animation(
+                    .spring(response: 0.45, dampingFraction: 0.8).delay(Double(index) * 0.07),
+                    value: card.top
+                )
             }
         }
         .frame(width: width, height: height, alignment: .topLeading)
