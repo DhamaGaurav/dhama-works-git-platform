@@ -258,23 +258,27 @@ struct TimelineView: View {
         // Up to three branches whose tips are in view get cards. The cards are then spread by CardLayout
         // (they spring apart and are pulled back toward their tips), so as you scroll, new tips bring
         // their cards in and the rest are re-spaced.
-        var items = Array(data.branches
+        let visible = data.branches
             .filter { !$0.isDefault }
             .sorted { $0.tipRow < $1.tipRow }
             .filter { b in
                 let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
                 return y > -rowH && y < winH + rowH
             }
-            .prefix(3))
-        // A tapped node brings the card of its branch, even when that branch's tip is out of view.
-        // A branch that was deleted after merging has no tip in the list, so its card sits at the node.
-        if let sel = selected, !sel.isDefaultBranch, !items.contains(where: { $0.name == sel.branch }) {
-            let picked = data.branches.first(where: { $0.name == sel.branch && !$0.isDefault })
-                ?? BranchInfo(name: sel.branch, isDefault: false, merged: true,
-                              tipRow: data.commits.firstIndex(where: { $0.sha == sel.sha }) ?? 0, age: sel.age)
-            if items.count >= 3 { items.removeLast() }
-            items.append(picked)
-            items.sort { $0.tipRow < $1.tipRow }
+        var items: [BranchInfo]
+        if let sel = selected, !sel.isDefaultBranch {
+            // A tapped node fills the three card slots: its own branch first, then the branches whose
+            // tips are nearest to that node, even when their tips are out of view.
+            let row = data.commits.firstIndex(where: { $0.sha == sel.sha }) ?? 0
+            let own = data.branches.first(where: { $0.name == sel.branch && !$0.isDefault })
+                ?? BranchInfo(name: sel.branch, isDefault: false, merged: true, tipRow: row, age: sel.age)
+            let others = data.branches
+                .filter { !$0.isDefault && $0.name != own.name }
+                .sorted { abs($0.tipRow - row) < abs($1.tipRow - row) }
+                .prefix(2)
+            items = ([own] + others).sorted { $0.tipRow < $1.tipRow }
+        } else {
+            items = Array(visible.prefix(3))
         }
         let nodeYs = items.map { CGFloat(GraphGeometry.y($0.tipRow)) - offset }
         let lo = Self.inset, hi = winH - h - Self.inset
