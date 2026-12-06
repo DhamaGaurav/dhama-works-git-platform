@@ -38,8 +38,9 @@ struct TimelineView: View {
                     titleArea(data: data)
                         .frame(height: Self.titleHeight)
                         .background {
-                            // Top haze: the blurred band above the window (design: top 0–130).
-                            Rectangle().fill(.ultraThinMaterial).overlay(Pal.haze)
+                            // Top haze: the blurred band above the window, strongest at the top edge
+                            // and fading toward the window, so the branches look hazy as they leave it.
+                            Self.haze(from: .top)
                         }
 
                     Group {
@@ -56,9 +57,7 @@ struct TimelineView: View {
                 .overlay(alignment: .bottom) {
                     // Bottom haze under the tab bar (design: bottom 690–844).
                     ZStack(alignment: .bottom) {
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                            .overlay(Pal.haze)
+                        Self.haze(from: .bottom)
                             .frame(height: Self.bottomReserve + 40)
                         TabBar(current: .repos)
                     }
@@ -75,6 +74,17 @@ struct TimelineView: View {
             BranchDetailView(route: route)
         }
         .task { await app.loadTimelineIfNeeded(forRepo: repoID) }
+    }
+
+    // A blurred, tinted band that fades out toward the window. Branches under it look hazy.
+    @ViewBuilder
+    static func haze(from edge: VerticalEdge) -> some View {
+        let fade: [Color] = edge == .top ? [.black, .black.opacity(0.25)] : [.black.opacity(0.25), .black]
+        ZStack {
+            Rectangle().fill(.regularMaterial)
+            Pal.haze
+        }
+        .mask(LinearGradient(colors: fade, startPoint: .top, endPoint: .bottom))
     }
 
     // Title row (design): "Timeline" on the left, the branch count as a chip on the right.
