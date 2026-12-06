@@ -253,14 +253,24 @@ struct TimelineView: View {
         // Up to three branches whose tips are in view get cards. The cards are then spread by CardLayout
         // (they spring apart and are pulled back toward their tips), so as you scroll, new tips bring
         // their cards in and the rest are re-spaced.
-        let items = data.branches
+        var items = Array(data.branches
             .filter { !$0.isDefault }
             .sorted { $0.tipRow < $1.tipRow }
             .filter { b in
                 let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
                 return y > -rowH && y < winH + rowH
             }
-            .prefix(3)
+            .prefix(3))
+        // A tapped node brings the card of its branch, even when that branch's tip is out of view.
+        // A branch that was deleted after merging has no tip in the list, so its card sits at the node.
+        if let sel = selected, !sel.isDefaultBranch, !items.contains(where: { $0.name == sel.branch }) {
+            let picked = data.branches.first(where: { $0.name == sel.branch && !$0.isDefault })
+                ?? BranchInfo(name: sel.branch, isDefault: false, merged: true,
+                              tipRow: data.commits.firstIndex(where: { $0.sha == sel.sha }) ?? 0, age: sel.age)
+            if items.count >= 3 { items.removeLast() }
+            items.append(picked)
+            items.sort { $0.tipRow < $1.tipRow }
+        }
         let nodeYs = items.map { CGFloat(GraphGeometry.y($0.tipRow)) - offset }
         let lo = Self.inset, hi = winH - h - Self.inset
         let gap = CGFloat(12)
