@@ -152,7 +152,12 @@ enum AzureAPI {
             openPrs: pulls.count,
             branches: branchList.count,
             // Azure has no requested-reviewers list. A reviewer with no vote yet (vote 0) is one still to review.
-            needsReview: pulls.filter { ($0.reviewers ?? []).contains { $0.vote == 0 } }.count
+            needsReview: pulls.filter { ($0.reviewers ?? []).contains { $0.vote == 0 } }.count,
+            // Approved (vote 5 or 10) and nobody rejecting (vote -5 or -10).
+            readyToMerge: pulls.filter { p in
+                let votes = (p.reviewers ?? []).compactMap(\.vote)
+                return votes.contains { $0 >= 5 } && !votes.contains { $0 <= -5 }
+            }.count
         )
     }
 

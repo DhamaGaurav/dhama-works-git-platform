@@ -73,8 +73,85 @@ enum GitHubAPI {
             defaultBranch: info.defaultBranch,
             openPrs: openPrs,
             branches: branches,
-            needsReview: pulls.filter { !$0.requestedReviewers.isEmpty }.count
+            needsReview: pulls.filter { !$0.requestedReviewers.isEmpty }.count,
+            readyToMerge: try await readyCount(base, pulls: pulls, token: token)
         )
+    }
+
+    // Open PRs with at least one approval and no change request. Checked for the first 30 PRs
+    // only, to stay inside the rate limit; a repo with more open PRs shows its count of the 30.
+    private static func readyCount(_ base: String, pulls: [GhPull], token: String?) async throws -> Int {
+        var ready = 0
+        for pull in pulls.prefix(30) {
+            let reviews = try await json([GhReview].self, "\(base)/pulls/\(pull.number)/reviews?per_page=100", token: token)
+            let states = reviews.map(\.state)
+            if states.contains("APPROVED") && !states.contains("CHANGES_REQUESTED") { ready += 1 }
+        }
+        return ready
+    }
+
+    // The user's repos, most recently pushed first. Covers repos they own, collaborate on and
+    // get through an organisation.
+    static func userRepos(token: String) async throws -> [RemoteRepo] {
+        var out: [GhFullRepo] = []
+        var page = 1
+        while true {
+            let items = try await json([GhFullRepo].self,
+                "/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member&page=\(page)",
+                token: token)
+            out += items
+            if items.count < 100 { break }
+            page += 1
+        }
+        return out.map { r in
+            RemoteRepo(owner: r.owner.login, name: r.name, isPublic: !r.isPrivate, defaultBranch: r.defaultBranch, pushedAt: r.pushedAt)
+        }
+    }
+
+    // Commits, branches (with the row of each tip) and 14 days of commit counts, for one repo.
+    static func repoTimeline(owner: String, repo: String, defaultBranch: String, token: String?) async throws -> RepoTimeline {
+        let base = "/repos/\(owner)/\(repo)"
+        let commits = try await json([GhCommit].self, "\(base)/commits?sha=\(enc(defaultBranch))&per_page=60", token: token)
+        let branches = try await json([GhBranch].self, "\(base)/branches?per_page=100", token: token)
+
+        var rowOf: [String: Int] = [:]
+        for (i, c) in commits.enumerated() where rowOf[c.sha] == nil { rowOf[c.sha] = i }
+        let raw = commits.map { c in
+            RawCommit(
+                sha: c.sha,
+                title: c.commit.message.components(separatedBy: "\n").first.flatMap { $0.isEmpty ? nil : $0 } ?? "(no message)",
+                author: c.author?.login ?? c.commit.author?.name ?? "unknown",
+                date: parseISO(c.commit.author?.date),
+                parents: c.parents.map { $0.sha }
+            )
+        }
+        var heads: [String: String] = [:]
+        for b in branches { heads[b.commit.sha] = b.name }
+        let graph = buildCommits(raw, heads: heads, defaultBranch: defaultBranch)
+
+        var infos: [BranchInfo] = []
+        for b in branches {
+            guard let row = rowOf[b.commit.sha] else { continue }   // tip older than the 60 commits shown
+            let date = raw[row].date
+            infos.append(BranchInfo(
+                name: b.name,
+                isDefault: b.name == defaultBranch,
+                merged: false,
+                tipRow: row,
+                age: date.map { shortAge($0) } ?? ""
+            ))
+        }
+        infos.sort { $0.tipRow < $1.tipRow }
+
+        // Commits per day for the last 14 days, oldest first.
+        var perDay = [Int](repeating: 0, count: 14)
+        let now = Date()
+        for c in raw {
+            guard let d = c.date else { continue }
+            let days = Int(now.timeIntervalSince(d) / 86_400)
+            if days >= 0 && days < 14 { perDay[13 - days] += 1 }
+        }
+        return RepoTimeline(commits: graph, branches: infos, sparkline: perDay)
     }
 
     static func timeline(owner: String, repo: String, defaultBranch: String, token: String?) async throws -> [Commit] {
@@ -190,8 +267,26 @@ private struct GhRepo: Decodable {
 private struct GhUser: Decodable { let login: String? }
 
 private struct GhPull: Decodable {
+    let number: Int
     let requestedReviewers: [GhUser]
-    enum CodingKeys: String, CodingKey { case requestedReviewers = "requested_reviewers" }
+    enum CodingKeys: String, CodingKey { case number, requestedReviewers = "requested_reviewers" }
+}
+
+private struct GhReview: Decodable { let state: String }
+
+private struct GhFullRepo: Decodable {
+    let name: String
+    let isPrivate: Bool
+    let defaultBranch: String
+    let pushedAt: String?
+    let owner: Owner
+    struct Owner: Decodable { let login: String }
+    enum CodingKeys: String, CodingKey {
+        case name, owner
+        case isPrivate = "private"
+        case defaultBranch = "default_branch"
+        case pushedAt = "pushed_at"
+    }
 }
 
 private struct GhBranch: Decodable {

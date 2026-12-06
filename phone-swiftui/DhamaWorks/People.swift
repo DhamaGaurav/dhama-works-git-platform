@@ -7,7 +7,39 @@ struct PeopleView: View {
     @State private var repoFilter = "all"
     @State private var sort = "active"
 
-    private let people = SampleData.people()
+    // People are the authors of the commits in the tracked repos' timelines. Nothing is made up.
+    private var people: [Person] {
+        var byName: [String: (open: Int, merged: Int, repos: Set<String>, last: String)] = [:]
+        for repo in app.tracked {
+            guard let tl = app.timeline(forRepo: repo.id) else { continue }
+            for c in tl.commits {
+                var e = byName[c.author] ?? (0, 0, [], "")
+                if c.isDefaultBranch { e.merged += 1 } else { e.open += 1 }
+                e.repos.insert(repo.name)
+                if e.last.isEmpty { e.last = c.age }
+                byName[c.author] = e
+            }
+        }
+        return byName.keys.sorted().enumerated().map { index, name in
+            let e = byName[name]!
+            return Person(
+                id: name,
+                name: name,
+                initials: initials(name),
+                colorIndex: index,
+                open: e.open,
+                merged: e.merged,
+                repos: e.repos.sorted(),
+                lastActive: e.last
+            )
+        }
+    }
+
+    private func initials(_ name: String) -> String {
+        let parts = name.split { $0 == " " || $0 == "-" || $0 == "_" }
+        let letters = parts.prefix(2).compactMap { $0.first }.map { String($0).uppercased() }
+        return letters.isEmpty ? "?" : letters.joined()
+    }
 
     private var repoOptions: [(String, String)] {
         [("all", "All repos")] + app.tracked.map { ($0.name, $0.name) }

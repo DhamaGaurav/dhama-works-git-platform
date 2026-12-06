@@ -1,48 +1,53 @@
 import SwiftUI
 
-// Repos home: the tracked repos only. Available repos live behind Add.
+// Repos home: the repos the user tracks, with real counts from GitHub.
 struct ReposHomeView: View {
     @EnvironmentObject private var app: AppState
-    @Environment(\.colorScheme) private var scheme
     @State private var showAdd = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 header
-
                 summary
-
-                ForEach(app.tracked) { repo in
+                ForEach(Array(app.tracked.enumerated()), id: \.element.id) { index, repo in
                     NavigationLink(value: repo.id) {
-                        RepoCard(repo: repo, dark: scheme == .dark)
+                        RepoCard(repo: repo, color: branchColor(index))
                     }
                     .buttonStyle(.plain)
                 }
-
                 if app.tracked.isEmpty {
                     Text("No repos yet. Tap Add to pick the ones you want to track.")
                         .font(Type.text(14))
                         .foregroundStyle(Pal.muted)
+                        .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
                 }
+                if let message = app.timelineErrors.values.first {
+                    Text(message)
+                        .font(Type.text(13))
+                        .foregroundStyle(Pal.warn)
+                }
             }
             .padding(.horizontal, Metrics.margin)
-            .padding(.bottom, 40)
+            .padding(.top, 60)
+            .padding(.bottom, 120)
         }
         .background(Pal.ground.ignoresSafeArea())
         .navigationDestination(for: String.self) { id in
             TimelineView(repoID: id)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .bottom) { TabBar(current: .repos) }
         .sheet(isPresented: $showAdd) {
             AddRepoSheet()
         }
+        .task { await app.refreshAll() }
     }
 
     private var header: some View {
-        HStack(alignment: .top) {
+        HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Repos")
                     .font(Type.text(30, .heavy))
@@ -53,33 +58,17 @@ struct ReposHomeView: View {
                     .foregroundStyle(Pal.muted)
             }
             Spacer()
-            HStack(spacing: 8) {
-                NavigationLink {
-                    SettingsView()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Pal.ink)
-                        .frame(width: 36, height: 36)
-                        .background(Pal.card, in: Circle())
-                        .overlay(Circle().stroke(Pal.line, lineWidth: 1))
+            Button { showAdd = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .bold))
+                    Text("Add").font(Type.text(13, .bold))
                 }
-                .accessibilityLabel("Settings")
-                NavigationLink {
-                    PeopleView()
-                } label: {
-                    Image(systemName: "person.2")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Pal.ink)
-                        .frame(width: 36, height: 36)
-                        .background(Pal.card, in: Circle())
-                        .overlay(Circle().stroke(Pal.line, lineWidth: 1))
-                }
-                .accessibilityLabel("People")
-                PillButton(title: "+ Add") { showAdd = true }
+                .foregroundStyle(Pal.accentInk)
+                .padding(.horizontal, 16)
+                .frame(height: 36)
+                .background(Pal.accent, in: Capsule())
             }
         }
-        .padding(.top, 16)
     }
 
     private var summary: some View {
@@ -87,19 +76,19 @@ struct ReposHomeView: View {
         let review = app.tracked.reduce(0) { $0 + $1.needReview }
         let ready = app.tracked.reduce(0) { $0 + $1.readyToMerge }
         return HStack {
-            stat(prs, "open", color: Pal.ink)
-            stat(review, "need review", color: review > 0 ? Pal.warn : Pal.ink)
-            stat(ready, "ready to merge", color: Pal.good)
+            stat(prs, "open", Pal.ink)
+            stat(review, "need review", Pal.warn)
+            stat(ready, "ready to merge", Pal.good)
         }
-        .padding(.vertical, 16)
+        .padding(18)
         .frame(maxWidth: .infinity)
         .card()
     }
 
-    private func stat(_ value: Int, _ label: String, color: Color) -> some View {
+    private func stat(_ value: Int, _ label: String, _ color: Color) -> some View {
         VStack(spacing: 3) {
             Text("\(value)")
-                .font(Type.mono(22, .heavy))
+                .font(Type.text(28, .heavy))
                 .foregroundStyle(color)
             Text(label)
                 .font(Type.text(11))
@@ -109,73 +98,75 @@ struct ReposHomeView: View {
     }
 }
 
-// One tracked repo. The kind band is the default branch's lane colour.
+// One tracked repo. A 3pt band in the repo's lane colour runs along the top edge.
 struct RepoCard: View {
     let repo: Repo
-    let dark: Bool
+    let color: Color
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { scheme == .dark }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            KindBand(color: branchColor(0))
-                .padding(.horizontal, 0)
-
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(repo.owner)/")
-                        .font(Type.mono(12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(repo.owner)/\(repo.name)")
+                    .font(Type.mono(14, .semibold))
+                    .foregroundStyle(Pal.ink)
+                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text("default \(repo.defaultBranch) · pushed \(repo.pushed)")
+                        .font(Type.text(12))
                         .foregroundStyle(Pal.muted)
-                    Text(repo.name)
-                        .font(Type.mono(17, .heavy))
-                        .foregroundStyle(Pal.ink)
                         .lineLimit(1)
+                    VisibilityChip(isPublic: repo.isPublic)
                 }
-                Spacer()
-                VisibilityChip(isPublic: repo.isPublic)
             }
 
-            HStack(spacing: 18) {
-                count(repo.openPRs, "open", Pal.ink)
-                count(repo.branches, "branches", Pal.ink)
-                count(repo.needReview, "need review", repo.needReview > 0 ? Pal.warn : Pal.ink)
-                Spacer()
-            }
-
-            HStack(alignment: .bottom, spacing: 14) {
+            HStack(alignment: .bottom) {
+                HStack(spacing: 12) {
+                    count(repo.openPRs, "open", Pal.ink)
+                    count(repo.branches, "branches", Pal.ink)
+                    count(repo.needReview, "need review", repo.needReview > 0 ? Pal.warn : Pal.ink)
+                    count(repo.readyToMerge, "ready", repo.readyToMerge > 0 ? Pal.good : Pal.ink)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
                 MiniGraph(commits: repo.preview, dark: dark)
-                Sparkline(values: repo.sparkline, color: branchColor(0))
-                    .frame(height: 40)
-                    .frame(maxWidth: .infinity)
             }
-
-            Text("Pushed \(repo.pushed)")
-                .font(Type.text(12))
-                .foregroundStyle(Pal.faint)
+            BarSpark(values: repo.sparkline, color: color)
+                .frame(maxWidth: .infinity)
+                .frame(height: 22)
         }
-        .padding(16)
+        .padding(EdgeInsets(top: 16, leading: 20, bottom: 14, trailing: 16))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .background(Pal.card, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .overlay(alignment: .top) {
+            Rectangle().fill(color).frame(height: 3)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).stroke(Pal.line, lineWidth: 1))
+        .shadow(color: Pal.shadow, radius: 14, y: 12)
     }
 
     private func count(_ value: Int, _ label: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("\(value)")
-                .font(Type.mono(17, .heavy))
+                .font(Type.text(13, .heavy))
                 .foregroundStyle(color)
             Text(label)
-                .font(Type.text(11))
+                .font(Type.text(12))
                 .foregroundStyle(Pal.muted)
+                .lineLimit(1)
+                .fixedSize()
         }
     }
 }
 
-// Add repos: pick the repos to track. Provider segment and dropdowns only; no text search.
+// Add repos: the repos GitHub lists for the user. Dropdowns only, no typing.
 struct AddRepoSheet: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var provider: Provider = .github
-    @State private var owner = "All owners"
+    @State private var owner = "all"
     @State private var visibility = "all"
-    @State private var sort = "recent"
     @State private var picked: Set<String> = []
 
     var body: some View {
@@ -194,34 +185,40 @@ struct AddRepoSheet: View {
                 IconCircle(systemName: "xmark", label: "Close") { dismiss() }
             }
 
-            Segmented(options: Provider.allCases.map { ($0, $0.rawValue) }, selection: $provider)
-                .onChange(of: provider) { _, _ in picked = [] }
-
-            if !app.connected(provider) {
-                Text("Connect \(provider.rawValue) first, from Settings.")
+            if !app.connected(.github) {
+                Text("Connect GitHub first, from Settings.")
                     .font(Type.text(13))
                     .foregroundStyle(Pal.muted)
             } else {
                 HStack(spacing: 8) {
-                    Dropdown(label: "Owner", options: [("All owners", "All owners")], selection: $owner)
+                    Dropdown(label: "Owner", options: ownerOptions, selection: $owner)
                     Dropdown(label: "Visibility", options: [("all", "All"), ("private", "Private"), ("public", "Public")], selection: $visibility)
-                    Dropdown(label: "Sort", options: [("recent", "Recent"), ("name", "Name")], selection: $sort)
+                }
+
+                if app.remoteLoading {
+                    Text("Loading your repos from GitHub…")
+                        .font(Type.text(13))
+                        .foregroundStyle(Pal.muted)
+                } else if let error = app.remoteError {
+                    Text(error)
+                        .font(Type.text(13))
+                        .foregroundStyle(Pal.warn)
                 }
 
                 ScrollView {
                     VStack(spacing: 12) {
-                        ForEach(filtered(), id: \.name) { item in
+                        ForEach(filtered()) { repo in
                             Button {
-                                toggle(item.name)
+                                toggle(repo.id)
                             } label: {
                                 HStack(spacing: 14) {
-                                    Checkbox(on: picked.contains(item.name))
-                                    Text(item.name)
-                                        .font(Type.mono(15, .bold))
+                                    Checkbox(on: picked.contains(repo.id))
+                                    Text(repo.id)
+                                        .font(Type.mono(14, .semibold))
                                         .foregroundStyle(Pal.ink)
                                         .lineLimit(1)
                                     Spacer()
-                                    VisibilityChip(isPublic: item.isPublic)
+                                    VisibilityChip(isPublic: repo.isPublic)
                                 }
                                 .padding(16)
                                 .card()
@@ -232,7 +229,6 @@ struct AddRepoSheet: View {
                     .padding(.bottom, 120)
                 }
             }
-
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Metrics.margin)
@@ -246,24 +242,93 @@ struct AddRepoSheet: View {
                     .foregroundStyle(Pal.muted)
                 Spacer()
                 PillButton(title: "Track", enabled: !picked.isEmpty) {
-                    let chosen = SampleData.available(provider).filter { picked.contains($0.name) }
-                    app.track(chosen, provider: provider)
+                    let chosen = app.remote.filter { picked.contains($0.id) }
+                    app.track(chosen)
                     dismiss()
                 }
             }
         }
         .presentationDragIndicator(.visible)
+        .task { await app.loadRemote() }
     }
 
-    private func filtered() -> [(name: String, isPublic: Bool)] {
-        var items = SampleData.available(provider)
-        if visibility == "private" { items = items.filter { !$0.isPublic } }
-        if visibility == "public" { items = items.filter { $0.isPublic } }
-        if sort == "name" { items.sort { $0.name < $1.name } }
-        return items
+    // Owners come from the repos GitHub returned, so the list is never made up.
+    private var ownerOptions: [(String, String)] {
+        let owners = Array(Set(app.remote.map(\.owner))).sorted()
+        return [("all", "All owners")] + owners.map { ($0, $0) }
     }
 
-    private func toggle(_ name: String) {
-        if picked.contains(name) { picked.remove(name) } else { picked.insert(name) }
+    private func filtered() -> [RemoteRepo] {
+        app.remote.filter { repo in
+            (owner == "all" || repo.owner == owner)
+                && (visibility == "all" || (visibility == "public") == repo.isPublic)
+                && !app.isTracked(repo.id, .github)
+        }
+    }
+
+    private func toggle(_ id: String) {
+        if picked.contains(id) { picked.remove(id) } else { picked.insert(id) }
+    }
+}
+
+// Bars of the 14-day commit count, oldest on the left. Drawn in the repo's lane colour.
+struct BarSpark: View {
+    let values: [Int]
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard !values.isEmpty else { return }
+            let top = max(values.max() ?? 1, 1)
+            let slot = size.width / CGFloat(values.count)
+            for (i, v) in values.enumerated() {
+                let h = max(2, size.height * CGFloat(v) / CGFloat(top))
+                let rect = CGRect(x: CGFloat(i) * slot + (slot - 6) / 2, y: size.height - h, width: 6, height: h)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color.opacity(v == 0 ? 0.2 : 1)))
+            }
+        }
+    }
+}
+
+// Bottom tab bar: a 66pt capsule, 20pt from the sides, 28pt above the bottom edge.
+struct TabBar: View {
+    enum Tab { case repos, people, settings }
+    let current: Tab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            tab("Repos", "square.stack", .repos) { EmptyView() }
+            tab("People", "person.2", .people) { PeopleView() }
+            tab("Settings", "gearshape", .settings) { SettingsView() }
+        }
+        .padding(6)
+        .frame(height: Metrics.footerHeight)
+        .background(Pal.card, in: Capsule())
+        .overlay(Capsule().stroke(Pal.line, lineWidth: 1))
+        .shadow(color: Pal.shadow, radius: 14, y: 10)
+        .padding(.horizontal, Metrics.footerInset)
+        .padding(.bottom, Metrics.footerLift)
+    }
+
+    @ViewBuilder
+    private func tab<Dest: View>(_ title: String, _ icon: String, _ tab: Tab, @ViewBuilder destination: () -> Dest) -> some View {
+        let on = tab == current
+        if on {
+            item(title, icon, on: true)
+        } else {
+            NavigationLink(destination: destination()) { item(title, icon, on: false) }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func item(_ title: String, _ icon: String, on: Bool) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: icon).font(.system(size: 16, weight: .semibold))
+            Text(title).font(Type.text(11, .bold))
+        }
+        .foregroundStyle(on ? Pal.accentInk : Pal.muted)
+        .frame(maxWidth: .infinity)
+        .frame(height: 54)
+        .background(on ? Pal.accent : Color.clear, in: Capsule())
     }
 }

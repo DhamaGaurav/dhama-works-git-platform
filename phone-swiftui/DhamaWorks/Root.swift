@@ -6,13 +6,13 @@ struct RootView: View {
     @EnvironmentObject private var app: AppState
     @AppStorage("onboarded") private var onboarded = false
 
+    // Each side gets its own stack, so finishing first-run replaces the whole flow (including the
+    // Connect screen that was pushed on top of Briefing).
     var body: some View {
-        NavigationStack {
-            if onboarded {
-                ReposHomeView()
-            } else {
-                BriefingView(onContinue: { onboarded = true })
-            }
+        if onboarded {
+            NavigationStack { ReposHomeView() }
+        } else {
+            NavigationStack { BriefingView(onContinue: { onboarded = true }) }
         }
     }
 }
@@ -101,22 +101,23 @@ struct ConnectView: View {
     @State private var signInGitHub = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                BackCircle { dismiss() }
-                Spacer()
-            }
-            .padding(.top, 8)
+        VStack(alignment: .center, spacing: 0) {
+            SpiderMark(size: 44)
+                .padding(.top, 86)
 
             Text("Connect your git")
-                .font(Type.text(30, .heavy))
-                .tracking(-0.9)
+                .font(Type.text(28, .heavy))
+                .tracking(-0.8)
                 .foregroundStyle(Pal.ink)
-                .padding(.top, 18)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 24)
             Text("Sign in once, then pick the repos you want to track")
                 .font(Type.text(14))
                 .foregroundStyle(Pal.muted)
-                .padding(.top, 6)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
 
             VStack(spacing: 12) {
                 ForEach(Provider.allCases) { provider in
@@ -135,7 +136,11 @@ struct ConnectView: View {
                 .padding(.top, 4)
 
             Spacer()
-
+        }
+        .padding(.horizontal, Metrics.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Pal.ground.ignoresSafeArea())
+        .overlay(alignment: .bottom) {
             FooterCapsule {
                 Text(app.githubConnected || app.azureConnected ? "" : "Connect one to continue")
                     .font(Type.text(13))
@@ -145,11 +150,7 @@ struct ConnectView: View {
                     onContinue()
                 }
             }
-            .padding(.horizontal, 0)
         }
-        .padding(.horizontal, Metrics.margin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Pal.ground.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $sheetFor) { provider in
             TokenSheet(provider: provider)

@@ -48,14 +48,13 @@ struct PillButton: View {
         Button(action: action) {
             Text(title)
                 .font(Type.text(15, .bold))
-                .foregroundStyle(Pal.accentInk)
+                .foregroundStyle(enabled ? Pal.accentInk : Pal.faint)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
                 .frame(minHeight: 40)
-                .background(Pal.accent, in: Capsule())
+                .background(enabled ? Pal.accent : Pal.seg, in: Capsule())
         }
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -125,11 +124,12 @@ struct Segmented<T: Hashable>: View {
                     selection = value
                 } label: {
                     Text(title)
-                        .font(Type.text(14, .bold))
-                        .foregroundStyle(on ? Pal.accentInk : Pal.muted)
+                        .font(Type.text(13, on ? .bold : .semibold))
+                        .foregroundStyle(on ? Pal.ink : Pal.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(on ? Pal.accent : Color.clear, in: Capsule())
+                        .background(on ? Pal.card : Color.clear, in: Capsule())
+                        .overlay(Capsule().stroke(on ? Pal.line : Color.clear, lineWidth: 1))
                 }
             }
         }
@@ -154,14 +154,14 @@ struct Dropdown<T: Hashable>: View {
                 Text(currentTitle)
                     .font(Type.text(14, .bold))
                     .foregroundStyle(Pal.ink)
-                Image(systemName: "chevron.up.chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Pal.muted)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Pal.card, in: Capsule())
-            .overlay(Capsule().stroke(Pal.line, lineWidth: 1))
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(Pal.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Pal.line, lineWidth: 1))
             .accessibilityLabel("\(label): \(currentTitle)")
         }
     }

@@ -6,7 +6,10 @@ struct BranchDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showAll = false
 
-    private let data = SampleData.timeline()
+    @EnvironmentObject private var app: AppState
+    private var data: RepoTimeline {
+        app.timeline(forRepo: route.repoID) ?? RepoTimeline(commits: [], branches: [], sparkline: [])
+    }
     private static let collapsedCount = 3
 
     private var branch: BranchInfo? { data.branches.first { $0.name == route.branch } }

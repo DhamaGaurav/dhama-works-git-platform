@@ -93,6 +93,30 @@ struct RepoSummary {
     var openPrs: Int
     var branches: Int
     var needsReview: Int
+    var readyToMerge: Int
+}
+
+// A repo the user can track, as GitHub lists it.
+struct RemoteRepo: Codable, Hashable, Identifiable {
+    let owner: String
+    let name: String
+    let isPublic: Bool
+    let defaultBranch: String
+    let pushedAt: String?
+    var id: String { "\(owner)/\(name)" }
+}
+
+// A repo the user has picked. Saved in the Keychain, so it survives restarts.
+struct TrackedRepo: Codable, Hashable {
+    let owner: String
+    let name: String
+}
+
+// Everything the timeline and branch screens draw for one repo.
+struct RepoTimeline {
+    var commits: [Commit]
+    var branches: [BranchInfo]
+    var sparkline: [Int]
 }
 
 struct RepoCardState: Identifiable {

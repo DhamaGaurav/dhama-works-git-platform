@@ -1,16 +1,26 @@
 import SwiftUI
 
-// What the app knows right now: which providers are connected, which repos are tracked, and the
-// appearance override. Tokens live in the Keychain, never here.
+// What the app knows: which providers are connected, which repos the user tracks, and the real
+// data for them (summaries and timelines from GitHub). Tokens live in the Keychain, never here.
 @MainActor
 final class AppState: ObservableObject {
     @Published private(set) var githubConnected: Bool
     @Published private(set) var azureConnected: Bool
     @Published private(set) var tracked: [Repo] = []
+    @Published private(set) var remote: [RemoteRepo] = []
+    @Published private(set) var remoteLoading = false
+    @Published private(set) var remoteError: String?
+    @Published private(set) var timelines: [String: RepoTimeline] = [:]
+    @Published private(set) var timelineErrors: [String: String] = [:]
+
+    private static let trackedKey = "dw_tracked_repos"
+    private var trackedList: [TrackedRepo]
 
     init() {
         githubConnected = Keychain.read(AppState.key(.github)) != nil
         azureConnected = Keychain.read(AppState.key(.azure)) != nil
+        trackedList = AppState.loadTracked()
+        tracked = trackedList.map { AppState.placeholder($0) }
     }
 
     static func key(_ provider: Provider) -> String {
@@ -20,6 +30,8 @@ final class AppState: ObservableObject {
     func connected(_ provider: Provider) -> Bool {
         provider == .github ? githubConnected : azureConnected
     }
+
+    private var githubToken: String? { Keychain.read(AppState.key(.github)) }
 
     // Stores a token in the Keychain and marks the provider connected.
     func saveToken(_ provider: Provider, _ token: String) {
@@ -33,35 +45,130 @@ final class AppState: ObservableObject {
         if provider == .github { githubConnected = false } else { azureConnected = false }
     }
 
-    func isTracked(_ name: String, _ provider: Provider) -> Bool {
-        tracked.contains { $0.fullName == name && $0.provider == provider }
-    }
-
-    // Tracks the picked repos. Sample data stands in for the provider until it is wired in.
-    func track(_ picks: [(name: String, isPublic: Bool)], provider: Provider) {
-        let template = SampleData.repos().first { $0.provider == provider } ?? SampleData.repos()[0]
-        for pick in picks where !isTracked(pick.name, provider) {
-            let parts = pick.name.split(separator: "/").map(String.init)
-            let repo = Repo(
-                id: "\(provider.rawValue)-\(pick.name)".lowercased().replacingOccurrences(of: " ", with: "-"),
-                provider: provider,
-                owner: parts.first ?? "",
-                name: parts.last ?? pick.name,
-                isPublic: pick.isPublic,
-                defaultBranch: template.defaultBranch,
-                openPRs: template.openPRs,
-                branches: template.branches,
-                needReview: template.needReview,
-                readyToMerge: template.readyToMerge,
-                pushed: template.pushed,
-                sparkline: template.sparkline,
-                preview: template.preview
-            )
-            tracked.append(repo)
-        }
+    func isTracked(_ id: String, _ provider: Provider) -> Bool {
+        trackedList.contains { "\($0.owner)/\($0.name)" == id }
     }
 
     func repo(id: String) -> Repo? {
         tracked.first { $0.id == id }
+    }
+
+    // The timeline for a tracked repo, by its repo id (owner-name, lowercased).
+    func timeline(forRepo id: String) -> RepoTimeline? {
+        guard let r = repo(id: id) else { return nil }
+        return timelines["\(r.owner)/\(r.name)"]
+    }
+
+    func timelineError(forRepo id: String) -> String? {
+        guard let r = repo(id: id) else { return nil }
+        return timelineErrors["\(r.owner)/\(r.name)"]
+    }
+
+    // MARK: Repos the user can pick
+
+    // Loads the list of repos from GitHub. Called when the Add sheet opens.
+    func loadRemote() async {
+        guard let token = githubToken else {
+            remoteError = "Connect GitHub first, from Settings."
+            return
+        }
+        remoteLoading = true
+        remoteError = nil
+        defer { remoteLoading = false }
+        do {
+            remote = try await GitHubAPI.userRepos(token: token)
+        } catch {
+            remoteError = messageOf(error)
+        }
+    }
+
+    // Adds the picked repos to the tracked list, saves it, and loads their data.
+    func track(_ picks: [RemoteRepo]) {
+        for pick in picks where !isTracked(pick.id, .github) {
+            trackedList.append(TrackedRepo(owner: pick.owner, name: pick.name))
+            tracked.append(AppState.placeholder(TrackedRepo(owner: pick.owner, name: pick.name)))
+        }
+        AppState.saveTracked(trackedList)
+        Task { await refreshAll() }
+    }
+
+    // MARK: Tracked repos' data
+
+    func refreshAll() async {
+        for t in trackedList {
+            await load(t)
+        }
+    }
+
+    // Loads a repo's timeline the first time a screen needs it.
+    func loadTimelineIfNeeded(forRepo id: String) async {
+        guard let r = repo(id: id) else { return }
+        let key = "\(r.owner)/\(r.name)"
+        if timelines[key] != nil { return }
+        guard let t = trackedList.first(where: { "\($0.owner)/\($0.name)" == key }) else { return }
+        await load(t)
+    }
+
+    private func load(_ t: TrackedRepo) async {
+        guard let token = githubToken else { return }
+        let id = "\(t.owner)/\(t.name)"
+        do {
+            let s = try await GitHubAPI.summary(owner: t.owner, repo: t.name, token: token)
+            let tl = try await GitHubAPI.repoTimeline(owner: t.owner, repo: t.name, defaultBranch: s.defaultBranch, token: token)
+            timelines[id] = tl
+            timelineErrors[id] = nil
+            let repo = Repo(
+                id: id.lowercased().replacingOccurrences(of: "/", with: "-"),
+                provider: .github,
+                owner: t.owner,
+                name: t.name,
+                isPublic: s.isPublic,
+                defaultBranch: s.defaultBranch,
+                openPRs: s.openPrs,
+                branches: s.branches,
+                needReview: s.needsReview,
+                readyToMerge: s.readyToMerge,
+                pushed: s.pushed,
+                sparkline: tl.sparkline,
+                preview: Array(tl.commits.prefix(7))
+            )
+            if let i = tracked.firstIndex(where: { $0.id == repo.id }) {
+                tracked[i] = repo
+            }
+        } catch {
+            timelineErrors[id] = messageOf(error)
+        }
+    }
+
+    // A tracked repo before its data arrives: no counts yet, and no sample numbers.
+    private static func placeholder(_ t: TrackedRepo) -> Repo {
+        Repo(
+            id: "\(t.owner)/\(t.name)".lowercased().replacingOccurrences(of: "/", with: "-"),
+            provider: .github,
+            owner: t.owner,
+            name: t.name,
+            isPublic: true,
+            defaultBranch: "",
+            openPRs: 0,
+            branches: 0,
+            needReview: 0,
+            readyToMerge: 0,
+            pushed: "loading…",
+            sparkline: [],
+            preview: []
+        )
+    }
+
+    // MARK: Saved list
+
+    private static func loadTracked() -> [TrackedRepo] {
+        guard let json = Keychain.read(trackedKey), let data = json.data(using: .utf8),
+              let list = try? JSONDecoder().decode([TrackedRepo].self, from: data) else { return [] }
+        return list
+    }
+
+    private static func saveTracked(_ list: [TrackedRepo]) {
+        let data = (try? JSONEncoder().encode(list)) ?? Data()
+        Keychain.write(trackedKey, String(decoding: data, as: UTF8.self))
     }
 }
