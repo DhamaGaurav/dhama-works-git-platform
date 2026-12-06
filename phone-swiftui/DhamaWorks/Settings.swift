@@ -75,12 +75,7 @@ struct SettingsView: View {
             .padding(.bottom, 130)
         }
         .background(Pal.ground.ignoresSafeArea())
-        .overlay(alignment: .bottom) {
-            FooterCapsule {
-                Spacer()
-                PillButton(title: "Done") { dismiss() }
-            }
-        }
+        .overlay(alignment: .bottom) { TabBar(current: .settings) }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showAdd) {
             AddRepoSheet()

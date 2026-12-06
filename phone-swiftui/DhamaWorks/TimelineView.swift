@@ -441,9 +441,17 @@ struct TimelineView: View {
     // so a section with no cards gets all three.
     private func pin(_ commit: Commit, row: Int, data: RepoTimeline) {
         selected = commit
-        guard !commit.isDefaultBranch else { return }
-        let own = data.branches.first(where: { $0.name == commit.branch && !$0.isDefault })
-            ?? BranchInfo(name: commit.branch, isDefault: false, merged: true, tipRow: row, age: commit.age)
+        let own: BranchInfo
+        if commit.isDefaultBranch {
+            // A node on the default branch has no card of its own: the branch nearest it takes the slot.
+            guard let near = data.branches
+                .filter({ !$0.isDefault })
+                .min(by: { abs($0.tipRow - row) < abs($1.tipRow - row) }) else { return }
+            own = BranchInfo(name: near.name, isDefault: false, merged: near.merged, tipRow: row, age: near.age)
+        } else {
+            own = data.branches.first(where: { $0.name == commit.branch && !$0.isDefault })
+                ?? BranchInfo(name: commit.branch, isDefault: false, merged: true, tipRow: row, age: commit.age)
+        }
         for i in slots.indices where slots[i]?.name == own.name { slots[i] = nil }
         var nearby = data.branches
             .filter { branch in !branch.isDefault && branch.name != own.name && !slots.contains(where: { $0?.name == branch.name }) }
