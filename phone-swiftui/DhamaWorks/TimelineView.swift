@@ -16,6 +16,9 @@ struct TimelineView: View {
     @State private var scroll: CGFloat = 0
     @State private var dragStart: CGFloat?
     @State private var selected: Commit?
+    // Three card slots. A node tap puts its branch in the next slot: slot 1, then 2, then 3, then 1.
+    @State private var slots: [BranchInfo?] = [nil, nil, nil]
+    @State private var nextSlot = 0
 
     static let titleHeight: CGFloat = 130     // title row above the window
     static let bottomReserve: CGFloat = 110   // room for the tab bar and its haze below the window
@@ -219,7 +222,7 @@ struct TimelineView: View {
         )
         .simultaneousGesture(
             SpatialTapGesture().onEnded { value in
-                selectNearest(value.location, commits: commits, offset: off)
+                selectNearest(value.location, data: data, offset: off)
             }
         )
     }
@@ -258,31 +261,16 @@ struct TimelineView: View {
         // Up to three branches whose tips are in view get cards. The cards are then spread by CardLayout
         // (they spring apart and are pulled back toward their tips), so as you scroll, new tips bring
         // their cards in and the rest are re-spaced.
-        let visible = data.branches
-            .filter { !$0.isDefault }
-            .sorted { $0.tipRow < $1.tipRow }
-            .filter { b in
-                let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
-                return y > -rowH && y < winH + rowH
-            }
-        // Cards only for branches whose node or tip is on screen. A tapped node's branch and its nearest
-        // branches come first; any free slots then take the branches whose tips are in view.
         func inView(_ b: BranchInfo) -> Bool {
             let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
             return y > -rowH && y < winH + rowH
         }
-        var items: [BranchInfo] = []
-        if let sel = selected, !sel.isDefaultBranch {
-            let row = data.commits.firstIndex(where: { $0.sha == sel.sha }) ?? 0
-            let own = data.branches.first(where: { $0.name == sel.branch && !$0.isDefault })
-                ?? BranchInfo(name: sel.branch, isDefault: false, merged: true, tipRow: row, age: sel.age)
-            let others = data.branches
-                .filter { !$0.isDefault && $0.name != own.name }
-                .sorted { abs($0.tipRow - row) < abs($1.tipRow - row) }
-                .prefix(2)
-            items = ([own] + others).filter(inView)
-        }
-        for b in visible where items.count < 3 && !items.contains(where: { $0.name == b.name }) {
+        // Cards sit on the nodes that are on screen. A slot whose node has scrolled off moves to a branch
+        // that is on screen, and free room is filled with the branches whose tips are in view.
+        let placed = slots.compactMap { $0 }.filter(inView)
+        var items = placed
+        for b in data.branches.filter({ !$0.isDefault }).sorted(by: { $0.tipRow < $1.tipRow }).filter(inView)
+        where items.count < 3 && !items.contains(where: { $0.name == b.name }) {
             items.append(b)
         }
         items.sort { $0.tipRow < $1.tipRow }
@@ -436,17 +424,38 @@ struct TimelineView: View {
     }
 
     // Tapping a node selects its commit. Taps further than 14pt from any node do nothing.
-    private func selectNearest(_ point: CGPoint, commits: [Commit], offset: CGFloat) {
-        var best: (commit: Commit, dist: CGFloat)?
-        for (row, c) in commits.enumerated() {
+    private func selectNearest(_ point: CGPoint, data: RepoTimeline, offset: CGFloat) {
+        var best: (commit: Commit, row: Int, dist: CGFloat)?
+        for (row, c) in data.commits.enumerated() {
             let dx = CGFloat(GraphGeometry.x(c.lane)) - point.x
             let dy = CGFloat(GraphGeometry.y(row)) - offset - point.y
             let dist = (dx * dx + dy * dy).squareRoot()
             if dist < 14, best == nil || dist < best!.dist {
-                best = (c, dist)
+                best = (c, row, dist)
             }
         }
-        if let best { selected = best.commit }
+        if let best { pin(best.commit, row: best.row, data: data) }
+    }
+
+    // A tapped node takes the next card slot. Empty slots first take the branches nearest the node,
+    // so a section with no cards gets all three.
+    private func pin(_ commit: Commit, row: Int, data: RepoTimeline) {
+        selected = commit
+        guard !commit.isDefaultBranch else { return }
+        let own = data.branches.first(where: { $0.name == commit.branch && !$0.isDefault })
+            ?? BranchInfo(name: commit.branch, isDefault: false, merged: true, tipRow: row, age: commit.age)
+        for i in slots.indices where slots[i]?.name == own.name { slots[i] = nil }
+        var nearby = data.branches
+            .filter { branch in !branch.isDefault && branch.name != own.name && !slots.contains(where: { $0?.name == branch.name }) }
+            .sorted { abs($0.tipRow - row) < abs($1.tipRow - row) }
+            .makeIterator()
+        for i in slots.indices where slots[i] == nil {
+            if let b = nearby.next() {
+                slots[i] = BranchInfo(name: b.name, isDefault: false, merged: b.merged, tipRow: row, age: b.age)
+            }
+        }
+        slots[nextSlot] = BranchInfo(name: own.name, isDefault: false, merged: own.merged, tipRow: row, age: own.age)
+        nextSlot = (nextSlot + 1) % 3
     }
 }
 
