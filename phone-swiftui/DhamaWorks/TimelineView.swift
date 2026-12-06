@@ -265,10 +265,14 @@ struct TimelineView: View {
                 let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
                 return y > -rowH && y < winH + rowH
             }
-        var items: [BranchInfo]
+        // Cards only for branches whose node or tip is on screen. A tapped node's branch and its nearest
+        // branches come first; any free slots then take the branches whose tips are in view.
+        func inView(_ b: BranchInfo) -> Bool {
+            let y = CGFloat(GraphGeometry.y(b.tipRow)) - offset
+            return y > -rowH && y < winH + rowH
+        }
+        var items: [BranchInfo] = []
         if let sel = selected, !sel.isDefaultBranch {
-            // A tapped node fills the three card slots: its own branch first, then the branches whose
-            // tips are nearest to that node, even when their tips are out of view.
             let row = data.commits.firstIndex(where: { $0.sha == sel.sha }) ?? 0
             let own = data.branches.first(where: { $0.name == sel.branch && !$0.isDefault })
                 ?? BranchInfo(name: sel.branch, isDefault: false, merged: true, tipRow: row, age: sel.age)
@@ -276,10 +280,12 @@ struct TimelineView: View {
                 .filter { !$0.isDefault && $0.name != own.name }
                 .sorted { abs($0.tipRow - row) < abs($1.tipRow - row) }
                 .prefix(2)
-            items = ([own] + others).sorted { $0.tipRow < $1.tipRow }
-        } else {
-            items = Array(visible.prefix(3))
+            items = ([own] + others).filter(inView)
         }
+        for b in visible where items.count < 3 && !items.contains(where: { $0.name == b.name }) {
+            items.append(b)
+        }
+        items.sort { $0.tipRow < $1.tipRow }
         let nodeYs = items.map { CGFloat(GraphGeometry.y($0.tipRow)) - offset }
         let lo = Self.inset, hi = winH - h - Self.inset
         let gap = CGFloat(12)
